@@ -1,0 +1,10 @@
+# Stock Radar Hub 运行依赖
+# 注意：dashboard/server.py 看板主服务仅需 Python 3.10+ 标准库（零第三方依赖）
+# 以下依赖仅用于 scripts/ 下的数据采集与多源校验脚本：
+
+requests>=2.31.0
+akshare>=1.14.0
+baostock>=0.8.9
+
+# 可选依赖：用于补充美/日/韩等海外市场行情
+# yfinance>=0.2.40

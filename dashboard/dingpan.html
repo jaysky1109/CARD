@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>实时盯盘作战台 · 4只核心A股</title>
+<style>
+  :root{
+    --bg:#f3f6fb; --surface:#ffffff; --surface-2:#f8fafc; --border:#e2e8f0;
+    --text:#0f172a; --text-2:#475569; --muted:#64748b;
+    --primary:#2563eb; --primary-bg:#eff6ff;
+    --up:#dc2626; --up-bg:#fef2f2; --up-bd:#fecaca;
+    --dn:#15803d; --dn-bg:#f0fdf4; --dn-bd:#bbf7d0;
+    --warn:#b45309; --warn-bg:#fffbeb; --warn-bd:#fde68a;
+    --shadow:0 2px 10px rgba(15,23,42,.05);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);font-size:13px;line-height:1.45}
+  .topbar{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);padding:8px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .top-left,.top-right,.idx-strip{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:15px;color:#0f172a}
+  .brand-mark{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:13px}
+  .back-link{color:var(--text-2);text-decoration:none;border:1px solid var(--border);border-radius:7px;padding:4px 9px;font-size:12px;background:#fff}
+  .back-link:hover{background:var(--surface-2);color:var(--text)}
+  .idx-chip{border:1px solid var(--border);background:var(--surface-2);border-radius:7px;padding:3px 8px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .idx-chip.crash{border-color:var(--up-bd);background:var(--up-bg)}
+  .up{color:var(--up)} .dn{color:var(--dn)}
+  .btn{border:1px solid var(--border);background:#fff;color:var(--text);border-radius:7px;padding:5px 10px;font-size:12px;cursor:pointer;font-weight:600;white-space:nowrap}
+  .btn:hover{background:var(--surface-2)}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  .btn.primary:hover{background:#1d4ed8}
+  .btn.sm{padding:4px 9px;font-size:11.5px}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#94a3b8;margin-right:4px;vertical-align:middle}
+  .dot.on{background:#10b981;animation:pulse 1.6s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(16,185,129,.65)}70%{box-shadow:0 0 0 7px rgba(16,185,129,0)}100%{box-shadow:0 0 0 0 rgba(16,185,129,0)}}
+
+  .wrap{max-width:1520px;margin:0 auto;padding:12px 16px 28px}
+  .status-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+  .badge{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--border);border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;background:#f8fafc;color:var(--text-2);white-space:nowrap}
+  .badge.ok{background:var(--dn-bg);border-color:var(--dn-bd);color:var(--dn)}
+  .badge.danger{background:var(--up-bg);border-color:var(--up-bd);color:var(--up)}
+  .badge.warn{background:var(--warn-bg);border-color:var(--warn-bd);color:var(--warn)}
+  .badge.info{background:var(--primary-bg);border-color:#bfdbfe;color:#1d4ed8}
+  .badge.t-tier{background:#eef2ff;border-color:#c7d2fe;color:#3730a3}
+  .badge.m-tier{background:#f3e8ff;border-color:#d8b4fe;color:#6b21a8}
+  .badge.l-tier{background:#ecfeff;border-color:#a5f3fc;color:#155e75}
+
+  .lights-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px}
+  @media(max-width:860px){.lights-bar{grid-template-columns:1fr}}
+  .light-card{background:var(--surface);border:1px solid var(--border);border-left:4px solid #10b981;border-radius:10px;padding:8px 12px;box-shadow:var(--shadow)}
+  .light-card.alert{border-left-color:var(--up);background:#fff9f9}
+  .light-card.warn{border-left-color:#f59e0b;background:#fffdf5}
+  .light-title{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:12.5px;margin-bottom:2px}
+  .dyn-banner{background:var(--primary-bg);border:1px solid #bfdbfe;color:#1e3a8a;border-radius:8px;padding:6px 11px;font-size:12px;margin-bottom:10px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+  .pills-bar{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-bottom:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;box-shadow:var(--shadow)}
+  .pill-btn{border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);border-radius:999px;padding:3px 10px;font-size:11.5px;cursor:pointer;font-weight:600}
+  .pill-btn.on{background:#fef3c7;border-color:#f59e0b;color:#92400e}
+
+  /* 2x2 Cockpit Grid */
+  .grid-2x2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  @media(max-width:1080px){.grid-2x2{grid-template-columns:1fr}}
+  .dp-card{background:var(--surface);border:1px solid var(--border);border-top:4px solid var(--primary);border-radius:12px;padding:13px 15px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:8px;transition:background-color .45s ease}
+  .dp-card.avoid{border-top-color:var(--up);background:#fffafa}
+  .dp-card.buy-zone{border-top-color:#16a34a}
+  .dp-card.warn-zone{border-top-color:#d97706}
+  .dp-card.flash-up{background:#fee2e2}
+  .dp-card.flash-dn{background:#dcfce7}
+
+  .c-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap}
+  .c-name{font-size:17px;font-weight:800;letter-spacing:-.2px}
+  .c-sym{font-size:12px;color:var(--muted);margin-left:4px;font-weight:600}
+  .c-price-wrap{text-align:right}
+  .c-price{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+  .c-pct{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+  .c-meta{display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:var(--text-2);background:var(--surface-2);border-radius:8px;padding:5px 9px;font-variant-numeric:tabular-nums}
+  .c-alert{border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+  .c-alert.danger{background:var(--up-bg);border:1px solid var(--up-bd);color:#991b1b}
+  .c-alert.warn{background:var(--warn-bg);border:1px solid var(--warn-bd);color:#92400e}
+  .c-alert.buy{background:var(--dn-bg);border:1px solid var(--dn-bd);color:#166534}
+  .c-alert.idle{background:var(--surface-2);border:1px solid var(--border);color:var(--text-2);font-weight:600}
+
+  .tags-row{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+
+  /* Visual 5-level ruler */
+  .ruler-box{background:var(--surface-2);border:1px solid var(--border);border-radius:9px;padding:8px 10px}
+  .ruler-track{position:relative;height:8px;border-radius:999px;background:linear-gradient(90deg,#cbd5e1 0%,#fecaca 22%,#dcfce7 42%,#e2e8f0 68%,#fed7aa 100%);margin:6px 0 8px}
+  .ruler-band{position:absolute;top:0;height:8px;border-radius:999px;background:rgba(22,163,74,.28);border:1px solid rgba(22,163,74,.55)}
+  .ruler-tick{position:absolute;top:-3px;width:2px;height:14px;background:#475569;transform:translateX(-1px)}
+  .ruler-tick.st{background:#7c3aed}
+  .ruler-tick.ma20{background:#dc2626}
+  .ruler-dot{position:absolute;top:-5px;width:18px;height:18px;border-radius:50%;background:var(--primary);border:3px solid #fff;box-shadow:0 1px 5px rgba(15,23,42,.35);transform:translateX(-9px);transition:left .35s ease}
+  .ruler-nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;font-size:11px;text-align:center;font-variant-numeric:tabular-nums}
+  .ruler-nums div{background:#fff;border:1px solid var(--border);border-radius:6px;padding:3px 4px}
+  .ruler-nums small{display:block;color:var(--muted);font-size:10px}
+  @media(max-width:560px){.ruler-nums{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+  .diag-block{border:1px solid var(--border);border-radius:9px;padding:8px 10px;font-size:11.5px;background:#fcfdff;display:flex;flex-direction:column;gap:4px}
+  .trig-pair{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px}
+  @media(max-width:600px){.trig-pair{grid-template-columns:1fr}}
+  .trig-up{background:var(--dn-bg);border:1px solid var(--dn-bd);border-radius:6px;padding:4px 7px;color:#166534;font-size:11px}
+  .trig-dn{background:var(--up-bg);border:1px solid var(--up-bd);border-radius:6px;padding:4px 7px;color:#991b1b;font-size:11px}
+  .c-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed var(--border);font-size:11px;color:var(--muted)}
+  .c-actions{display:flex;gap:6px;align-items:center}
+  .ai-box{background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;padding:5px 8px;font-size:11.5px;color:#1e3a8a}
+
+  /* Slide-over 30s Quick Check Drawer */
+  .mask{display:none;position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:80}
+  .mask.open{display:block}
+  .drawer{position:fixed;top:0;right:-460px;width:440px;max-width:95vw;height:100vh;background:#fff;z-index:90;box-shadow:-6px 0 24px rgba(15,23,42,.15);transition:right .25s ease;display:flex;flex-direction:column}
+  .drawer.open{right:0}
+  .drawer-head{padding:12px 15px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
+  .drawer-body{padding:14px 15px;overflow-y:auto;flex:1;font-size:13px;line-height:1.65;white-space:pre-wrap}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:8px 14px;border-radius:8px;font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:120}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="top-left">
+    <div class="brand"><span class="brand-mark">盯</span>实时盯盘作战台</div>
+    <a class="back-link" href="/">← 返回全景看板</a>
+    <div id="idxStrip" class="idx-strip"><span class="idx-chip">加载指数中…</span></div>
+  </div>
+  <div class="top-right">
+    <span style="font-size:11.5px;color:var(--muted)"><span id="liveDot" class="dot on"></span><span id="liveClock">初始化…</span></span>
+    <button id="liveToggleBtn" class="btn sm primary" onclick="toggleLive()">⚡ 5秒刷新中</button>
+    <button class="btn sm" onclick="pollLive(true)">立即刷新</button>
+    <button id="pbBtn" class="btn sm" onclick="rebuildPlaybook(false)">重算剧本(0额度)</button>
+    <button id="aiBtn" class="btn sm" onclick="rebuildPlaybook(true)">AI 增强盯盘</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="statusRow" class="status-row"></div>
+  <div id="lightsBar" class="lights-bar"></div>
+  <div id="dynBanner"></div>
+  <div id="pillsBar" class="pills-bar"></div>
+  <div id="cardsGrid" class="grid-2x2"></div>
+</main>
+
+<div id="qcMask" class="mask" onclick="closeDrawer()"></div>
+<aside id="qcDrawer" class="drawer">
+  <div class="drawer-head">
+    <strong id="qcTitle" style="font-size:14px">⚡ 30秒盘中快检</strong>
+    <button class="btn sm" onclick="closeDrawer()">关闭</button>
+  </div>
+  <div id="qcBody" class="drawer-body">点击任意卡片的「⚡ 30秒快检」按钮，即可结合最新实时盘口、公告和蓝军底牌快速判断真假突破或诱多/诱空。</div>
+</aside>
+<div id="toast" class="toast"></div>
+
+<script>
+const state = {
+  liveOn: localStorage.getItem('dp_page_live_5s') !== '0',
+  showAll: false,
+  busy: false,
+  lastPrices: {},
+  board: null,
+  meta: null,
+};
+
+function esc(v){ return String(v??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmtPct(v){ if(v==null||!Number.isFinite(Number(v))) return '--'; const n=Number(v); return (n>=0?'+':'')+n.toFixed(2)+'%'; }
+function toast(msg){
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(()=>el.classList.remove('show'), 2200);
+}
+function toggleLive(){
+  state.liveOn = !state.liveOn;
+  localStorage.setItem('dp_page_live_5s', state.liveOn ? '1' : '0');
+  updateLiveBtn();
+  if(state.liveOn) pollLive(true);
+}
+function toggleShowAll(){
+  state.showAll = !state.showAll;
+  renderAll();
+}
+function updateLiveBtn(){
+  const btn = document.getElementById('liveToggleBtn');
+  const dot = document.getElementById('liveDot');
+  btn.textContent = state.liveOn ? '⚡ 5秒刷新中' : '⏸ 5秒刷新已暂停';
+  btn.classList.toggle('primary', state.liveOn);
+  dot.classList.toggle('on', state.liveOn);
+}
+
+async function pollLive(force){
+  if(state.busy) return;
+  if(!force && (!state.liveOn || document.hidden)) return;
+  state.busy = true;
+  try{
+    const r = await fetch('/api/dingpan/live' + (force ? '?force=1' : ''));
+    if(!r.ok) return;
+    const d = await r.json();
+    if(d && d.ok && d.dingpan_board){
+      state.meta = d;
+      state.board = d.dingpan_board;
+      document.getElementById('liveClock').textContent =
+        `${d.server_time || '--'}${d.is_trading_time ? ' · 交易中' : ' · 休市'}${d.from_cache ? ' (缓存)' : ''}`;
+      renderAll();
+    }
+  } catch(e){
+    document.getElementById('liveClock').textContent = '重试中…';
+  } finally {
+    state.busy = false;
+  }
+}
+
+async function toggleDingpan(market, symbol, name, want){
+  try{
+    const r = await fetch('/api/watchlist/dingpan', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({market, symbol, dingpan: !!want}),
+    });
+    const j = await r.json();
+    if(!r.ok || j.error){ toast(j.error || '切换失败'); return; }
+    toast(j.dingpan ? `★ 已加入重点盯盘：${name}` : `已移出重点盯盘：${name}`);
+    pollLive(true);
+  } catch(e){
+    toast('切换失败：' + e);
+  }
+}
+
+async function rebuildPlaybook(withAi){
+  const btn = document.getElementById(withAi ? 'aiBtn' : 'pbBtn');
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = withAi ? 'AI 分析中…' : '计算中…';
+  try{
+    const r = await fetch('/api/dingpan/playbook', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({with_ai: !!withAi}),
+    });
+    const j = await r.json();
+    if(!r.ok || !j.ok){ toast(j.error || '更新失败'); return; }
+    toast(withAi ? '✓ 已更新 AI 增强盯盘剧本' : '✓ 已更新盘前静态价位剧本');
+    pollLive(true);
+  } catch(e){
+    toast('请求失败：' + e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+function closeDrawer(){
+  document.getElementById('qcMask').classList.remove('open');
+  document.getElementById('qcDrawer').classList.remove('open');
+}
+
+async function quickCheck(market, symbol, name){
+  const s = ((state.board && state.board.all_playbooks) || []).find(x => x.market===market && x.symbol===symbol) || {};
+  const lv = s.levels || {}, dg = s.diagnosis || {}, bg = s.blue_guard || {};
+  const db = state.board || {};
+  document.getElementById('qcTitle').textContent = `⚡ 30秒快检 · ${name} (${symbol})`;
+  document.getElementById('qcBody').textContent = '正在结合最新实时盘口、大盘动态与蓝军底牌生成快检结论…';
+  document.getElementById('qcMask').classList.add('open');
+  document.getElementById('qcDrawer').classList.add('open');
+  const prompt = `请对【${name}（${market}:${symbol}）】做一次30秒盘中快检：现价 ${s.live_close??'--'}（${fmtPct(s.live_pct_chg)}），折算量比 ${s.intraday_vol_ratio??'--'}x，三层属性 ${dg.tier_tag??'--'}，当前分层 ${dg.stratum_code??''} ${dg.stratum_name??''}，蓝军红雷 ${bg.red_count??0} 项，MA20生命线 ${lv.core_defense_ma20??'--'}，趋势底线 ${lv.supertrend_line??'--'}，压力位 ${lv.resistance??'--'}；大盘崩盘警报=${db.crash_alert?'触发':'安全'}（${(db.crash_hits||[]).join('、')||'无'}），假红警报=${db.fake_red_alert?'警惕':'正常'}。请用通俗大白话直给：一句话定性 + 是否诱多/诱空/大盘拖累 + 空仓/持仓立刻怎么做。`;
+  try{
+    const r = await fetch('/api/ai/ask', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({question: prompt}),
+    });
+    const j = await r.json();
+    document.getElementById('qcBody').textContent = (j && (j.answer || j.reply || j.text)) || (j && j.error) || '暂未返回快检内容';
+  } catch(e){
+    document.getElementById('qcBody').textContent = '快检请求失败：' + e;
+  }
+}
+
+function buildRuler(s){
+  const lv = s.levels || {}, dg = s.diagnosis || {};
+  const c = Number(s.live_close);
+  const st = Number(lv.supertrend_line ?? dg.supertrend_line);
+  const ma20 = Number(lv.core_defense_ma20);
+  const macd = Number(lv.macd_flip_price);
+  const res = Number(lv.resistance);
+  const bLo = lv.buy_zone_low != null ? Number(lv.buy_zone_low) : null;
+  const bHi = lv.buy_zone_high != null ? Number(lv.buy_zone_high) : null;
+  const pts = [c, st, ma20, macd, res, bLo, bHi].filter(x => x != null && Number.isFinite(x) && x > 0);
+  if(pts.length < 2) return '';
+  const minP = Math.min(...pts) * 0.985;
+  const maxP = Math.max(...pts) * 1.015;
+  const span = Math.max(0.01, maxP - minP);
+  const pos = v => Math.max(1, Math.min(99, (v - minP) / span * 100));
+  const bandHtml = (bLo != null && bHi != null && bHi >= bLo)
+    ? `<div class="ruler-band" style="left:${pos(bLo).toFixed(1)}%;width:${Math.max(2, pos(bHi)-pos(bLo)).toFixed(1)}%" title="低吸观察区 ${bLo}~${bHi}"></div>` : '';
+  return `<div class="ruler-box">
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)">
+      <span>5 价位位置标尺（收盘口径锁死不漂移）</span>
+      <span>距 MA20：<b>${s.dist_defense_pct!=null?(s.dist_defense_pct>=0?'+':'')+s.dist_defense_pct+'%':'--'}</b> · 距压力：<b>${s.dist_res_pct!=null?(s.dist_res_pct>=0?'+':'')+s.dist_res_pct+'%':'--'}</b></span>
+    </div>
+    <div class="ruler-track">
+      ${bandHtml}
+      ${Number.isFinite(st)&&st>0?`<div class="ruler-tick st" style="left:${pos(st).toFixed(1)}%" title="趋势底线 ${st}"></div>`:''}
+      ${Number.isFinite(ma20)&&ma20>0?`<div class="ruler-tick ma20" style="left:${pos(ma20).toFixed(1)}%" title="MA20生命线 ${ma20}"></div>`:''}
+      ${Number.isFinite(c)&&c>0?`<div class="ruler-dot" style="left:${pos(c).toFixed(1)}%" title="现价 ${c}"></div>`:''}
+    </div>
+    <div class="ruler-nums">
+      <div><small>趋势底线</small><b style="color:#6d28d9">${lv.supertrend_line??dg.supertrend_line??'--'}</b></div>
+      <div><small>MA20生命线</small><b style="color:#dc2626">${lv.core_defense_ma20??'--'}</b></div>
+      <div><small>低吸观察区</small><b style="color:#15803d">${bLo!=null&&bHi!=null?`${bLo}~${bHi}`:'暂停'}</b></div>
+      <div><small>动能临界</small><b>${lv.macd_flip_price??'--'}</b></div>
+      <div><small>压力突破位</small><b>${lv.resistance??'--'}</b></div>
+    </div>
+  </div>`;
+}
+
+function renderAll(){
+  const db = state.board;
+  if(!db) return;
+
+  // 1. Index strip in topbar
+  const idxHtml = (db.index_status || []).map(x => {
+    const cls = Number(x.pct_chg) >= 0 ? 'up' : 'dn';
+    return `<span class="idx-chip ${x.sharp_drop||x.broken_support?'crash':''}"><b>${esc(x.name)}</b> ${x.close??'--'} <span class="${cls}">${fmtPct(x.pct_chg)}</span>${x.sharp_drop?' ⚠️':''}</span>`;
+  }).join('');
+  document.getElementById('idxStrip').innerHTML = idxHtml;
+
+  // 2. 3-tier health pills
+  const qh = db.quote_health || {}, sl = db.slow_layer || {}, hq = db.hithink_quota || {};
+  const hasFail = (qh.failover_count || 0) > 0;
+  const hasDiv = Array.isArray(qh.divergent) && qh.divergent.length > 0;
+  const cdTxt = (qh.tx_cooldown_sec>0?` · 腾讯冷却${qh.tx_cooldown_sec}s`:'') + (qh.sina_cooldown_sec>0?` · 新浪冷却${qh.sina_cooldown_sec}s`:'');
+  const qhTxt = hasFail
+    ? (qh.active_mode==='sina_failover' ? '已切新浪热备接管' : `双源互验 · 新浪补${qh.failover_count}只`)
+    : `腾讯5s + 新浪10s互验 ✓ (${qh.verified_count??0}/${qh.expected??0}只一致)`;
+  const slTime = sl.updated_at ? String(sl.updated_at).slice(11,16) : '--';
+  document.getElementById('statusRow').innerHTML = `
+    <span class="badge ${hasDiv?'danger':(hasFail?'warn':'ok')}">${esc(qhTxt)}${qh.sina_checked_at?` · ${esc(qh.sina_checked_at)}`:''}${esc(cdTxt)}</span>
+    ${hasDiv?`<span class="badge danger">价差预警：${qh.divergent.map(d=>`${esc(d.label)}(${d.diff_pct}%)`).join('、')}</span>`:''}
+    <span class="badge ${sl.ai_triggered?'danger':'info'}" title="${esc(sl.ai_reason||'')}">慢层15m ${esc(slTime)} · ${sl.ai_triggered?'已触发AI':'0额度静默'}</span>
+    <span class="badge" title="5秒盯盘0消耗同花顺，仅慢层15分钟低频核验">同花顺余 ${hq.remaining??'--'}/${hq.soft_cap??300}（5s零消耗）</span>
+    <span class="badge">当前重点盯盘：<b>${db.dingpan_count??0}</b> 只</span>`;
+
+  // 3. 3 traffic lights
+  document.getElementById('lightsBar').innerHTML = `
+    <div class="light-card ${db.crash_alert?'alert':''}">
+      <div class="light-title"><span>大盘崩盘防线</span><span class="badge ${db.crash_alert?'danger':'ok'}">${db.crash_alert?'触发警戒':'安全'}</span></div>
+      <div style="font-size:12px;color:var(--text-2)">${db.crash_alert?`⚠️ ${esc((db.crash_hits||[]).join('、'))} 跌破支撑或急跌超 ${db.crash_drop_pct??-2}%，暂停左侧低吸`:`主要指数均未触及 ${db.crash_drop_pct??-2}% 崩盘警戒线`}</div>
+    </div>
+    <div class="light-card ${db.fake_red_alert?'alert':''}">
+      <div class="light-title"><span>拉指数假红监控</span><span class="badge ${db.fake_red_alert?'danger':'ok'}">${db.fake_red_alert?'警惕假红':'正常'}</span></div>
+      <div style="font-size:12px;color:var(--text-2)">上证 ${fmtPct(db.sh_pct)} · 下跌占比 <b>${db.dn_pct??'--'}%</b>（警戒 ≥${db.div_ratio_pct??72}%）</div>
+    </div>
+    <div class="light-card ${db.session_level==='warn'?'warn':(db.session_level==='focus'?'alert':'')}">
+      <div class="light-title"><span>分时段纪律</span><span class="badge ${db.session_level==='idle'?'':'info'}">${db.session_level==='idle'?'休市':'交易窗'}</span></div>
+      <div style="font-size:12px;color:var(--text-2)">${esc(db.session_label||'--')}</div>
+    </div>`;
+
+  // 4. Slow-layer dynamic banner
+  document.getElementById('dynBanner').innerHTML = sl.dynamic_note
+    ? `<div class="dyn-banner"><span><b>盘中动态 (${esc(slTime)})：</b>${esc(sl.dynamic_note)}</span><span>触发依据：${esc(sl.ai_reason||'常规静默')}</span></div>` : '';
+
+  // 5. Pills switcher
+  const pills = db.watchlist_pills || [];
+  document.getElementById('pillsBar').innerHTML = `
+    <strong style="font-size:12px">盯盘标的切换：</strong>
+    ${pills.map(w => `<button class="pill-btn ${w.dingpan?'on':''}" onclick="toggleDingpan('${w.market}','${w.symbol}','${esc(w.name)}',${w.dingpan?'false':'true'})">${w.dingpan?'★ ':'☆ '}${esc(w.name)}</button>`).join('')}
+    <span style="flex:1"></span>
+    <button class="btn sm" onclick="toggleShowAll()">${state.showAll ? `只看已盯盘(${db.dingpan_count??0})` : `预览全部自选(${pills.length})`}</button>`;
+
+  // 6. 2x2 Cards
+  const all = db.all_playbooks || [];
+  const shown = state.showAll ? all : all.filter(x => x.dingpan);
+  if(!shown.length){
+    document.getElementById('cardsGrid').innerHTML = `<div class="dp-card" style="grid-column:1/-1;text-align:center;color:var(--muted);padding:32px">当前还没有点亮任何盯盘股，点击上方胶囊即可加入 2×2 盯盘台。</div>`;
+    return;
+  }
+
+  document.getElementById('cardsGrid').innerHTML = shown.map(s => {
+    const key = `${s.market}:${s.symbol}`;
+    const dg = s.diagnosis || {}, bg = s.blue_guard || {}, kx = s.kaixin || {}, ai = s.ai_note || {}, la = s.live_alert || null;
+    const prevP = state.lastPrices[key];
+    const curP = s.live_close != null ? Number(s.live_close) : null;
+    let flashCls = '';
+    if(prevP != null && curP != null && curP !== prevP){
+      flashCls = curP > prevP ? 'flash-up' : 'flash-dn';
+    }
+    if(curP != null) state.lastPrices[key] = curP;
+
+    const pct = s.live_pct_chg != null ? Number(s.live_pct_chg) : null;
+    const pctCls = pct != null ? (pct >= 0 ? 'up' : 'dn') : '';
+    const cardTone = s.qualification==='avoid' ? 'avoid' : (la && la.level==='buy' ? 'buy-zone' : (la && la.level==='warn' ? 'warn-zone' : ''));
+    const blueTxt = (bg.red_count>0) ? `🔴 蓝军红雷 ${bg.red_count} 项` : (bg.ok ? '🟢 蓝军无雷' : '⚪ 财报待核');
+    const ttmTxt = dg.ttm_net_cash_ratio != null ? ` · 全年净现 ${dg.ttm_net_cash_ratio}%` : '';
+    const kxTxt = kx.recent_total ? `复盘策略近 ${kx.recent_total} 日准确 ${kx.recent_accurate} 次 (${kx.recent_accuracy_pct}%)` : '复盘策略待积累';
+    const alertCls = la ? la.level : 'idle';
+    const alertTxt = la ? la.text : (s.pos_zone || '区间平稳运行');
+    const qSrc = s.quote_source==='sina_failover' ? '新浪热备' : (s.price_verified ? '腾讯+新浪一致✓' : '腾讯主源');
+    const ctrlTip = dg.actual_controller ? `实控：${dg.actual_controller}` : '';
+
+    return `<article class="dp-card ${cardTone} ${flashCls}" id="card_${esc(key)}">
+      <div class="c-head">
+        <div>
+          <div>
+            <span class="c-name">${s.dingpan?'★ ':' '}${esc(s.name)}</span>
+            <span class="c-sym">${esc(s.symbol)}</span>
+          </div>
+          <div class="tags-row" style="margin-top:4px">
+            ${dg.ownership_tier?`<span class="badge t-tier" title="${esc(ctrlTip)}">${esc(dg.ownership_tier)} ${esc(dg.ownership_label||'')}</span>`:''}
+            ${dg.model_code?`<span class="badge m-tier">${esc(dg.model_code)} ${esc(dg.model_short||'')}</span>`:''}
+            ${dg.leader_tier?`<span class="badge l-tier">${esc(dg.leader_tier)} ${esc(dg.leader_label||'')}</span>`:''}
+            ${dg.stratum_code?`<span class="badge ${s.qualification==='avoid'?'danger':(dg.final_level==='buy'?'ok':'warn')}">${esc(dg.stratum_code)} · ${esc(dg.stratum_name||'')}</span>`:''}
+          </div>
+        </div>
+        <div class="c-price-wrap">
+          <div class="c-price ${pctCls}">${s.live_close??'--'}</div>
+          <div class="c-pct ${pctCls}">${fmtPct(pct)}</div>
+        </div>
+      </div>
+
+      <div class="c-alert ${alertCls}">
+        <span>● ${esc(alertTxt)}</span>
+        <span style="font-size:11px;font-weight:600;opacity:.85">${esc(qSrc)} · ${s.live_time?esc(String(s.live_time).slice(-8)):'--'}</span>
+      </div>
+
+      <div class="c-meta">
+        <span>今开 <b>${s.live_open??'--'}</b></span>
+        <span>最高 <b>${s.live_high??'--'}</b></span>
+        <span>最低 <b>${s.live_low??'--'}</b></span>
+        <span>成交 <b>${s.live_amount_yi!=null?s.live_amount_yi+'亿':'--'}</b></span>
+        <span>换手 <b>${s.live_turnover_pct!=null?s.live_turnover_pct+'%':'--'}</b></span>
+        <span>折算量比 <b>${s.intraday_vol_ratio!=null?s.intraday_vol_ratio+'x':'--'}</b></span>
+      </div>
+
+      ${buildRuler(s)}
+
+      <div class="diag-block">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <span>评级：<b style="color:${dg.final_level==='danger'?'#b91c1c':(dg.final_level==='buy'?'#15803d':'#0f172a')}">${esc(dg.final_rating||s.qualification_label||'--')}</b></span>
+          <span>仓位上限：<b>${esc(dg.position_cap||'--')}</b></span>
+          <span>五维：<b>${dg.score_100??'--'}</b>/100</span>
+          ${dg.core_pe!=null?`<span>主业PE：<b>${dg.core_pe}倍</b></span>`:''}
+          <span>${blueTxt}${ttmTxt}</span>
+        </div>
+        ${dg.core_weapon?`<div><b>专属武器：</b>${esc(dg.core_weapon)} ｜ <b>防守：</b>${esc(dg.defense_rule||'--')}</div>`:''}
+        <div><b>空仓：</b>${esc(dg.action_empty||'--')}</div>
+        <div><b>持仓：</b>${esc(dg.action_hold||'--')}</div>
+        <div class="trig-pair">
+          <div class="trig-up"><b>↑ 升级可买：</b>${esc(dg.upgrade_trigger||'--')}</div>
+          <div class="trig-dn"><b>↓ 降级撤退：</b>${esc(dg.downgrade_trigger||'--')}</div>
+        </div>
+        ${ai.ai_action_plan?`<div class="ai-box"><b>AI剧本：</b>${esc(ai.ai_focus||'')} ${esc(ai.ai_trap_warning||'')} → ${esc(ai.ai_action_plan)}</div>`:''}
+      </div>
+
+      <div class="c-foot">
+        <span>${kxTxt}${kx.recent_gaps&&kx.recent_gaps.length?` · 最近教训：${esc(kx.recent_gaps[0])}`:''}</span>
+        <div class="c-actions">
+          <button class="btn sm" onclick="quickCheck('${s.market}','${s.symbol}','${esc(s.name)}')">⚡ 30秒快检</button>
+          <a class="btn sm" style="text-decoration:none" href="/?stock=${encodeURIComponent(s.market+':'+s.symbol)}" target="_blank">详情档案 ↗</a>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
+
+  setTimeout(() => {
+    document.querySelectorAll('.flash-up,.flash-dn').forEach(el => el.classList.remove('flash-up','flash-dn'));
+  }, 550);
+}
+
+updateLiveBtn();
+pollLive(true);
+setInterval(() => pollLive(false), 5000);
+</script>
+</body>
+</html>

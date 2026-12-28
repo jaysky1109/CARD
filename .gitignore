@@ -1,0 +1,36 @@
+# 敏感密钥与个人配置（严禁提交）
+.env
+.secrets/
+*.key
+*.pem
+
+# 个人自选股、持仓、看盘笔记与复盘数据
+meta/dashboard_positions.json
+meta/stock_notes.json
+meta/kaixin_review/
+meta/*_latest.json
+meta/em_f10_profiles.json
+meta/_locks/
+meta/ai_usage.json
+
+# 数据库、行情缓存与日志
+db/
+*.sqlite
+*.sqlite3
+*.db
+ashare/
+global/
+macro/
+company/
+news/
+logs/
+watchlists/
+
+# 临时文件与备份
+__pycache__/
+*.pyc
+*.bak
+*.bak.*
+_tmp_*
+.DS_Store
+Thumbs.db
