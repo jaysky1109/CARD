@@ -3183,27 +3183,34 @@ function renderSinglePage(ov) {
     midOutlook: '以无风险利率为安全垫基准：若中美利差收窄+国内 PPI/PMI 企稳，权益与顺周期赔率提升；反之保持黄金与高息资产对冲。',
   });
 
-  // 2) 大A大盘·板块 结论置顶数据
+  // 2) 大A大盘·板块 结论置顶数据（突出：国家队动向 + 政策属性 + 盘面广度）
   const secItemsAll = (ov.sector_board && ov.sector_board.items) || [];
   const topSecs = [...secItemsAll].filter(x => x.pct_1d != null).sort((a,b) => Number(b.pct_1d) - Number(a.pct_1d)).slice(0, 3);
   const botSecs = [...secItemsAll].filter(x => x.pct_1d != null).sort((a,b) => Number(a.pct_1d) - Number(b.pct_1d)).slice(0, 2);
+  const ntRatioTxt = etf.exists ? `CR4 300ETF 占流通市值 ${etf.ratio_pct}%（5日 ${Number(etf.delta_5d)>=0?'+':''}${etf.delta_5d}% / 20日 ${Number(etf.delta_20d)>=0?'+':''}${etf.delta_20d}%，${etf.trend_label||'观察中'}）` : 'CR4 300ETF 数据更新中';
+  const ntSignalDesc = rScore >= 70 ? `国家队代理信号明显放量托底/控盘（雷达 ${rScore} 分 · ${rLabel}）`
+    : (rScore >= 45 ? `国家队代理信号温和护盘/稳节奏（雷达 ${rScore} 分 · ${rLabel}）`
+      : `国家队代理信号偏静默/未明显出手（雷达 ${rScore} 分 · ${rLabel}）`);
+  const topPolicyItem = (ov.hot_policy_news || [])[0];
+  const policyHeadTxt = topPolicyItem ? `${topPolicyItem.reason||'政策'}：${String(topPolicyItem.title||'').slice(0, 32)}` : '暂无突发重磅政策表态，按既有监管与慢牛基调运行';
+  const baseMktConcl = (hz.short && hz.short.mkt_brief) || (v ? `${v.direction||'震荡'}：${v.advice||v.conclusion||''}` : (mb.advice || '关注全市场涨跌广度与宽基资金承接力度。'));
   const marketTopCard = moduleConclusionCard({
-    title: '② 大A大盘 · 板块核心研判',
-    badge: `${mb.stage_label || (v?.direction || '震荡')} · 雷达 ${rScore}分`,
-    badgeCls: ratingBadgeStyle(mb.stage_level),
-    conclusion: (hz.short && hz.short.mkt_brief) || (v ? `${v.direction||'震荡'}：${v.advice||v.conclusion||''}` : (mb.advice || '关注全市场涨跌广度与宽基资金承接力度。')),
+    title: '② 大A大盘 · 国家队与政策核心研判',
+    badge: `国家队雷达 ${rScore}分(${rLabel}) · ${mb.stage_label || (v?.direction || '震荡')}`,
+    badgeCls: rScore >= 65 ? 'policy' : ratingBadgeStyle(mb.stage_level),
+    conclusion: `【国家队与政策定调】${ntSignalDesc}；${ntDoc.total_verdict||'宽基结构分化'}。【盘面应对】${baseMktConcl}`,
     factors: [
-      `<b>盘面温度：</b>全A涨家占比 <b>${mb.up_pct??'--'}%</b>（${esc(mb.stage_label||'--')}），额价差 <b>${mbAmtDiff!=null?(mbAmtDiff>=0?'+':'')+mbAmtDiff+'pp':'--'}</b>（${esc(mb.amt_breadth_label||mbAbdTag||'--')}）`,
-      `<b>资金动向：</b>25只宽基成交 <b>${er.total_amt_yi??'--'}亿</b>（放量 ${er.burst_cnt??0} 只）· ${esc(ntDoc.total_verdict||'观察结构分化')}`,
-      topSecs.length ? `<b>领涨主线：</b>${topSecs.map(s=>`${esc(s.name)}(${fmtPct(s.pct_1d)})`).join('、')}` : '<b>板块分化：</b>查看下方板块强弱排行表',
+      `<b>🏛️ 国家队动向（代理信号≠实锤）：</b>雷达 <b>${rScore}分</b>（25只宽基成交 <b>${er.total_amt_yi??'--'}亿</b>，放量 ${er.burst_cnt??0} 只）· ${esc(ntRatioTxt)}`,
+      `<b>📜 政策与监管风向：</b>${esc(policyHeadTxt)}`,
+      `<b>🌡️ 盘面广度与主线：</b>全A涨家占比 <b>${mb.up_pct??'--'}%</b>（额价差 ${mbAmtDiff!=null?(mbAmtDiff>=0?'+':'')+mbAmtDiff+'pp':'--'}）${topSecs.length ? ` · 领涨：${topSecs.map(s=>`${esc(s.name)}(${fmtPct(s.pct_1d)})`).join('、')}` : ''}`,
     ].join('<br>'),
     risks: [
-      mbAmtDiff != null && mbAmtDiff >= 12 ? '🚨 警惕“拉权重掩护出货”假红盘面，切忌看指数翻红就追高个股；' : '谨防无量冲高后次日情绪分歧回落；',
-      botSecs.length ? `抽血偏弱方向：${botSecs.map(s=>`${esc(s.name)}(${fmtPct(s.pct_1d)})`).join('、')}，弱势板块少盲目抄底；` : '弱市格局下严控追高仓位；',
-      v && v.falsification ? `证伪条件：${esc(v.falsification)}` : '收盘有效跌破关键均线支撑即转防守。',
+      '🏛️ <b>政治与政策节奏风险：</b>A 股强政策属性下，一旦官媒/监管出现降温词（如“稳妥推进”“防过度炒作”）或 CR4 300ETF 份额连续减仓，警惕行情阶段性降温；',
+      mbAmtDiff != null && mbAmtDiff >= 12 ? '🚨 警惕国家队/权重护盘造成的“指数假红、个股失血”，切忌看上证红就追高小票；' : '国家队只托底防系统性风险、不负责拉抬题材股，谨防无量冲高后次日分歧；',
+      botSecs.length ? `抽血偏弱方向：${botSecs.map(s=>`${esc(s.name)}(${fmtPct(s.pct_1d)})`).join('、')}；${v && v.falsification ? `证伪：${esc(v.falsification)}` : '破关键均线即防守。'}` : (v && v.falsification ? `证伪条件：${esc(v.falsification)}` : '收盘有效跌破关键均线支撑即转防守。'),
     ].join('<br>'),
-    shortOutlook: (hz.short && hz.short.mkt_brief) || (mb.up_pct != null && mb.up_pct <= 22 ? '情绪接近冰点，恐慌杀跌后易有反抽，但只低吸不追高，严守尾盘确认。' : '维持结构轮动节奏，早盘慎追高杀跌，尾盘 14:30 后看资金承接定去留。'),
-    midOutlook: (hz.mid && hz.mid.mkt_brief) || `中期看宽基 ETF 持续资金流向（当前：${ntDoc.total_verdict||'震荡分化'}）与 CR4 300ETF 份额变化，顺着主线板块做波段。`,
+    shortOutlook: `先看国家队托底力度（当前雷达 ${rScore} 分）与盘面广度配合：护盘放量时大盘下方有政策底支撑，但只做有承接的低吸、不追情绪高潮。`,
+    midOutlook: `A 股中期核心锚定「政策定调 + 国家队 300ETF 筹码动向（当前 20日变化 ${etf.delta_20d!=null?(Number(etf.delta_20d)>=0?'+':'')+etf.delta_20d+'%':'--'}）」，政策友好且大资金未撤退前，以结构性慢牛与主线轮动看待。`,
   });
 
   // 3) 自选股·持仓 结论置顶数据
