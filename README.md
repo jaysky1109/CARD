@@ -1,6 +1,6 @@
-# Stock Radar Hub（全维投研决策看板）
+# CARD · China Asset Research Dashboard（中国投资者多资产投研看板）
 
-> **v0.6.0-beta** · 轻量、可本地/NAS 部署的跨市场投研决策工作台：把「客观宏观指标与趋势图」「A 股大盘与板块资金」「自选股排雷与复盘」「尾盘双引擎选股雷达」「AI 热点 5 维推演」融为一体。
+> **v0.6.0-beta** · 面向国内个人投资者的轻量级、可本地/NAS 部署的多资产投研决策工作台：把「汇债黄金与全球宏观趋势」「大 A 国家队/政策定调与板块轮动」「自选股财报排雷与复盘」「尾盘双引擎选股雷达」「单模型 AI 热点推演」融为一体。
 
 ---
 
@@ -54,8 +54,8 @@
 
 ```bash
 # 1. 克隆仓库并安装采集脚本依赖
-git clone https://github.com/<你的用户名>/stock-radar-hub.git
-cd stock-radar-hub
+git clone https://github.com/jaysky1109/CARD.git
+cd CARD
 pip install -r requirements.txt
 
 # 2. 复制配置模板并按需填入你的 API Key（可留空体验 0 Token 模式）

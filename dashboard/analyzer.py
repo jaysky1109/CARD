@@ -306,77 +306,87 @@ def compute_indicators(bars: list[dict]) -> dict:
     }
 
 
-def _call_deepseek(system_prompt: str, user_prompt: str, tag: str, max_tokens: int = 450) -> dict:
+def _resolve_single_llm() -> tuple[str, str, list[str]]:
+    """统一单模型配置解析：优先通用 LLM_*，其次单模型 GEMINI_API_KEY，最后向后兼容 DEEPSEEK_API_KEY。"""
     _load_env()
-    key = os.environ.get("DEEPSEEK_API_KEY") or ""
-    base = (os.environ.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com/v1").rstrip("/")
-    model = os.environ.get("DEEPSEEK_MODEL") or "deepseek-flash"
-    if not key:
-        raise RuntimeError("DEEPSEEK_API_KEY not configured")
+    llm_key = (os.environ.get("LLM_API_KEY") or "").strip()
+    llm_base = (os.environ.get("LLM_BASE_URL") or "").strip().rstrip("/")
+    llm_model = (os.environ.get("LLM_MODEL") or "").strip()
+    if llm_key or (llm_base and ("127.0.0.1" in llm_base or "localhost" in llm_base)):
+        return llm_key, (llm_base or "https://api.openai.com/v1"), [llm_model or "gpt-4o-mini"]
+
+    gem_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if gem_key:
+        m_main = (os.environ.get("GEMINI_MODEL") or os.environ.get("GEMINI_MODEL_DEEP") or "gemini-3.5-flash").strip()
+        m_fast = (os.environ.get("GEMINI_MODEL_FAST") or "gemini-3.5-flash-lite").strip()
+        chain = []
+        for m in (m_main, m_fast, "gemini-flash-latest"):
+            if m and m not in chain:
+                chain.append(m)
+        return gem_key, "https://generativelanguage.googleapis.com/v1beta/openai", chain
+
+    ds_key = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+    if ds_key:
+        ds_base = (os.environ.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com/v1").rstrip("/")
+        ds_model = (os.environ.get("DEEPSEEK_MODEL") or "deepseek-chat").strip()
+        return ds_key, ds_base, [ds_model]
+
+    raise RuntimeError("未配置 AI 模型密钥（请在 .env 中配置 LLM_API_KEY 或 GEMINI_API_KEY）")
+
+
+def _invoke_llm_json(system_prompt: str, user_prompt: str, max_tokens: int, timeout: int = 45) -> tuple[dict, str, dict]:
+    key, base, models = _resolve_single_llm()
+    last_err: Exception = RuntimeError("no model")
+    for model in models:
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        req = Request(
+            f"{base}/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=timeout) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+            u = data.get("usage") or {}
+            content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "{}").strip()
+            if content.startswith("```"):
+                content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            return json.loads(content), model, u
+        except Exception as e:
+            last_err = e
+    raise last_err
+
+
+def _call_deepseek(system_prompt: str, user_prompt: str, tag: str, max_tokens: int = 450) -> dict:
     usage = get_usage()
     if usage["remaining"] <= 0:
         raise RuntimeError(f"QUOTA_EXCEEDED: {usage['calls']}/{usage['limit']}")
-
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.2,
-        "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
-        "thinking": {"type": "disabled"},
-    }
-    req = Request(
-        f"{base}/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    with urlopen(req, timeout=30) as r:
-        data = json.loads(r.read().decode("utf-8", "replace"))
-    u = data.get("usage") or {}
+    res, model, u = _invoke_llm_json(system_prompt, user_prompt, max_tokens=max_tokens, timeout=45)
     _record_usage(tag, model, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0))
-    content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "{}").strip()
-    return json.loads(content)
+    return res
 
 
 def call_deepseek_dingpan(system_prompt: str, user_prompt: str, tag: str, max_tokens: int = 500) -> dict:
-    """Dedicated DeepSeek caller backed by the independent Dingpan quota pool (default 60/day)."""
-    _load_env()
-    key = os.environ.get("DEEPSEEK_API_KEY") or ""
-    base = (os.environ.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com/v1").rstrip("/")
-    model = os.environ.get("DEEPSEEK_MODEL") or "deepseek-flash"
-    if not key:
-        raise RuntimeError("DEEPSEEK_API_KEY not configured")
+    """Dedicated single-LLM caller backed by the independent Dingpan quota pool (default 60/day)."""
     usage = get_dingpan_usage()
     if usage["remaining"] <= 0:
         raise RuntimeError(f"DINGPAN_QUOTA_EXCEEDED: {usage['calls']}/{usage['limit']}")
-
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.2,
-        "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
-        "thinking": {"type": "disabled"},
-    }
-    req = Request(
-        f"{base}/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    with urlopen(req, timeout=30) as r:
-        data = json.loads(r.read().decode("utf-8", "replace"))
-    u = data.get("usage") or {}
+    res, model, u = _invoke_llm_json(system_prompt, user_prompt, max_tokens=max_tokens, timeout=45)
     _record_dingpan_usage(tag, model, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0))
-    content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "{}").strip()
-    return json.loads(content)
+    return res
 
 
 def _fetch_bars(market: str, symbol: str, limit: int = 90) -> list[dict]:

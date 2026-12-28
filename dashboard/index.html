@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>股票投研工作台 · 决策看板</title>
+<title>CARD · 中国投资者多资产投研看板</title>
 <style>
   :root {
     --bg: #f2f4f8;
@@ -104,8 +104,56 @@
   }
   .input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37,99,235,.08); }
 
+  /* ===== App Shell & Left Sidebar Navigation ===== */
+  .app-shell { display: flex; align-items: flex-start; min-height: calc(100vh - 52px); }
+  .sidebar {
+    width: 218px; flex-shrink: 0; position: sticky; top: 50px;
+    height: calc(100vh - 50px); overflow-y: auto;
+    background: var(--surface); border-right: 1px solid var(--border);
+    padding: 14px 10px 24px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .side-group { display: flex; flex-direction: column; gap: 4px; }
+  .side-group-lbl {
+    font-size: 11px; font-weight: 700; color: var(--muted);
+    padding: 0 10px 4px; letter-spacing: .04em;
+  }
+  .side-btn {
+    width: 100%; text-align: left; border: 1px solid transparent; background: transparent;
+    color: var(--text-2); padding: 9px 11px; border-radius: 9px; cursor: pointer;
+    display: flex; flex-direction: column; gap: 2px; transition: all .14s;
+    text-decoration: none; position: relative;
+  }
+  .side-btn:hover { background: var(--surface-2); color: var(--text); }
+  .side-btn.active {
+    background: #eff6ff; color: var(--primary); border-color: #bfdbfe;
+    box-shadow: 0 1px 2px rgba(37,99,235,.08);
+  }
+  .side-btn.active::before {
+    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3.5px;
+    border-radius: 0 3px 3px 0; background: var(--primary);
+  }
+  .side-btn .sb-title { font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .side-btn .sb-sub { font-size: 11px; color: var(--muted); font-weight: 400; }
+  .side-btn.active .sb-sub { color: #3b82f6; }
+  .side-ext {
+    background: #fffbeb; border-color: #fde68a; color: #92400e;
+  }
+  .side-ext:hover { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
+
   /* ===== Layout ===== */
-  .wrap { max-width: 1480px; margin: 0 auto; padding: 14px 20px 56px; }
+  .wrap { flex: 1; min-width: 0; max-width: 1440px; margin: 0 auto; padding: 14px 20px 56px; }
+  @media (max-width: 960px) {
+    .app-shell { flex-direction: column; }
+    .sidebar {
+      width: 100%; height: auto; position: static; border-right: 0;
+      border-bottom: 1px solid var(--border); flex-direction: row; flex-wrap: wrap;
+      padding: 8px 12px; gap: 6px;
+    }
+    .side-group { flex-direction: row; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .side-group-lbl { display: none; }
+    .side-btn { width: auto; padding: 6px 10px; }
+    .side-btn .sb-sub { display: none; }
+  }
   .tier { margin-bottom: 24px; }
   .tier-head {
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
@@ -765,23 +813,13 @@
 
 <header class="topbar">
   <div class="top-left">
-    <div class="brand"><span class="brand-mark">研</span>A股决策看板</div>
-    <span id="shChip" class="idx-chip" onclick="openStock('CN_INDEX','000001','上证指数')">上证 --</span>
-    <span id="cybChip" class="idx-chip" onclick="openStock('CN_INDEX','399006','创业板指')">创业板 --</span>
-  </div>
-
-  <div class="top-mid">
-    <div class="seg-nav" id="viewNav">
-      <button class="seg-btn active" data-zone="macroZone" onclick="switchMainPage('macroZone',this)">① 宏观 · 汇债黄金</button>
-      <button class="seg-btn" data-zone="marketZone" onclick="switchMainPage('marketZone',this)">② 大A大盘 · 板块</button>
-      <button class="seg-btn" data-zone="watchlistZone" onclick="switchMainPage('watchlistZone',this)">③ 自选股 · 持仓</button>
-      <button class="seg-btn" data-zone="longNewsZone" onclick="switchMainPage('longNewsZone',this)">④ 热点 · 长期赔率</button>
-      <button class="seg-btn" data-zone="all" onclick="switchMainPage('all',this)" title="将全部模块平铺在同一页">全部</button>
-    </div>
+    <div class="brand"><span class="brand-mark">C</span>CARD · 多资产投研看板</div>
+    <span id="shChip" class="idx-chip" onclick="openStock('CN_INDEX','000001','上证指数')" title="点击查看上证指数专属 K 线视图">上证 --</span>
+    <span id="cybChip" class="idx-chip" onclick="openStock('CN_INDEX','399006','创业板指')" title="点击查看创业板指专属 K 线视图">创业板 --</span>
   </div>
 
   <div class="top-right">
-    <span id="healthPill" class="pill" style="cursor:pointer" title="点击查看同花顺接口与全信源主备校准总表" onclick="openSourceCalibModal()">检测中…</span>
+    <span id="healthPill" class="pill" style="cursor:pointer" title="点击查看全信源主备校准总表" onclick="openSourceCalibModal()">检测中…</span>
     <span id="aiPill" class="pill">AI --/--</span>
     <select id="intervalSel" class="input" style="padding:3px 7px;font-size:12px" title="自动刷新间隔">
       <option value="0">自动刷:关</option>
@@ -790,14 +828,49 @@
     </select>
     <span id="countdown" class="pill">--</span>
     <button id="refreshBtn" class="btn sm">刷新</button>
-    <a href="/dingpan" target="_blank" class="btn sm" style="background:#fef3c7;color:#92400e;border-color:#f59e0b;font-weight:700;text-decoration:none" title="打开独立 2×2 实时盯盘页（默认 4 只 A 股 · 5 秒刷新）">🎯 独立盯盘</a>
     <button id="qaOpenBtn" class="btn sm" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe;font-weight:600" onclick="openQaPanel()">AI 问答</button>
     <button id="aiRefreshBtn" class="btn sm primary">刷新AI</button>
     <button id="pauseBtn" class="btn sm danger">暂停任务</button>
   </div>
 </header>
 
-<main id="content" class="wrap"><div class="card empty">正在从 NAS 加载看板数据…</div></main>
+<div class="app-shell">
+  <aside class="sidebar" id="viewNav" aria-label="主导航菜单">
+    <div class="side-group">
+      <div class="side-group-lbl">工作台视图（切换页面）</div>
+      <button class="side-btn active" data-zone="macroZone" onclick="switchMainPage('macroZone',this)">
+        <span class="sb-title"><span>🌍 宏观 · 汇债黄金</span></span>
+        <span class="sb-sub">汇率 · 利差 · 黄金 · 外盘 · 期货</span>
+      </button>
+      <button class="side-btn" data-zone="marketZone" onclick="switchMainPage('marketZone',this)">
+        <span class="sb-title"><span>🏛️ 大A大盘 · 板块</span></span>
+        <span class="sb-sub">国家队 · 政策 · 指数 · 板块轮动</span>
+      </button>
+      <button class="side-btn" data-zone="watchlistZone" onclick="switchMainPage('watchlistZone',this)">
+        <span class="sb-title"><span>⭐ 自选股 · 持仓</span></span>
+        <span class="sb-sub">自选维护 · 选股雷达 · 盯盘作战</span>
+      </button>
+      <button class="side-btn" data-zone="longNewsZone" onclick="switchMainPage('longNewsZone',this)">
+        <span class="sb-title"><span>🔥 热点 · 长期赔率</span></span>
+        <span class="sb-sub">5维推演 · 估值标尺 · 聪明钱</span>
+      </button>
+      <button class="side-btn" data-zone="all" onclick="switchMainPage('all',this)">
+        <span class="sb-title"><span>📑 全部平铺总览</span></span>
+        <span class="sb-sub">同页展开全部四大模块</span>
+      </button>
+    </div>
+
+    <div class="side-group" style="padding-top:10px;border-top:1px dashed var(--border)">
+      <div class="side-group-lbl">独立新窗口（外链页面）</div>
+      <a href="/dingpan" target="_blank" class="side-btn side-ext" title="在新标签页打开 2×2 实时盯盘页（5 秒刷新）">
+        <span class="sb-title"><span>🎯 独立实时盯盘</span><span>↗</span></span>
+        <span class="sb-sub">新开窗口 · 2×2 四屏秒级盯盘</span>
+      </a>
+    </div>
+  </aside>
+
+  <main id="content" class="wrap"><div class="card empty">正在从 NAS 加载看板数据…</div></main>
+</div>
 
 <!-- Non-destructive Slide-over Stock Detail Drawer -->
 <div id="stockDrawerMask" onclick="closeDrawer()"></div>
@@ -1335,7 +1408,7 @@ function applyViewVisibility() {
     const el = document.getElementById(id);
     if (el) el.style.display = (cur === 'all' || cur === id) ? 'block' : 'none';
   });
-  document.querySelectorAll('#viewNav .seg-btn').forEach(b => {
+  document.querySelectorAll('#viewNav .side-btn[data-zone]').forEach(b => {
     b.classList.toggle('active', b.dataset.zone === cur);
   });
 }
@@ -3213,6 +3286,39 @@ function renderSinglePage(ov) {
     midOutlook: `A 股中期核心锚定「政策定调 + 国家队 300ETF 筹码动向（当前 20日变化 ${etf.delta_20d!=null?(Number(etf.delta_20d)>=0?'+':'')+etf.delta_20d+'%':'--'}）」，政策友好且大资金未撤退前，以结构性慢牛与主线轮动看待。`,
   });
 
+  // 2.5) 自选关联板块 · 中短期（~3个月）机会与风险侧向研判（动态聚合用户自选股对应板块）
+  const wlLinkedSecs = secItemsAll.filter(s => (s.matched_wl || []).length > 0);
+  const wlSectorFocusHtml = wlLinkedSecs.length ? `
+    <div class="card" style="margin-bottom:12px;border-left:4px solid #0284c7">
+      <div class="concl-head" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+        <strong class="concl-title" style="font-size:14px">🎯 自选关联板块 · 中短期（~3个月）机会与风险侧向研判</strong>
+        <span class="muted" style="font-size:11px">按当前自选池动态聚合 · 点击个股直接打开诊股报告</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:9px">
+        ${wlLinkedSecs.map(s => {
+          const isUp = Number(s.pct_1d || 0) >= 0;
+          const isStrong = s.stage_tag === '主线领涨' || Number(s.alpha_5d || 0) >= 1.5;
+          const isWeak = s.stage_tag === '抽血退潮' || Number(s.alpha_5d || 0) <= -2.0;
+          const oppTxt = isStrong ? '当前处于主线领涨/跑赢沪深300阶段，中短期关注景气催化延续与回调至均线后的承接机会。'
+            : (isWeak ? '短期处于资金抽血/调整期，中短期耐心等待板块缩量止跌或业绩/政策拐点信号后再分批观察。'
+              : '板块当前震荡整理，中短期重点跟踪行业订单、政策催化及龙头财报兑现节奏。');
+          const riskTxt = isStrong ? '短线涨幅偏大后警惕情绪一致见顶与获利盘兑现，不追高，严守收盘防守线。'
+            : '若大盘成交缩量或板块持续跑输沪深300，需防资金进一步抽血与业绩预告窗口波动。';
+          return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:9px 11px;display:flex;flex-direction:column;gap:5px;font-size:12px">
+            <div class="row" style="flex-wrap:wrap;gap:5px">
+              <strong style="font-size:13px">${esc(s.name)}</strong>
+              <span class="badge ${isUp?'policy':'livelihood'}">1日 ${fmtPct(s.pct_1d)} · 5日超额 ${s.alpha_5d!=null?fmtPct(s.alpha_5d):'--'} · ${esc(s.stage_tag||'震荡')}</span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">
+              ${(s.matched_wl||[]).map(w => `<button class="chip" style="padding:2px 7px;font-size:11px" onclick="openStock('${w.market}','${w.symbol}','${esc(w.name)}')">${esc(w.name)}</button>`).join('')}
+            </div>
+            <div style="color:#166534;background:#f0fdf4;border-radius:6px;padding:5px 7px;line-height:1.45"><b>📈 未来~3月机会：</b>${esc(oppTxt)}</div>
+            <div style="color:#9a3412;background:#fff7ed;border-radius:6px;padding:5px 7px;line-height:1.45"><b>⚠️ 未来~3月风险：</b>${esc(riskTxt)}</div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>` : '';
+
   // 3) 自选股·持仓 结论置顶数据
   const allWlList = ov.watchlist || [];
   const heldList = allWlList.filter(w => !!w.position);
@@ -3362,6 +3468,7 @@ function renderSinglePage(ov) {
         <span class="muted">点击任意大盘指数可打开「指数专属K线视图」</span>
       </div>
       ${marketTopCard}
+      ${wlSectorFocusHtml}
       ${breadthHtml}
       <div class="sub-head"><span class="sub-title">A 股核心指数（近 10 日 · 点击打开指数专属 K 线与支撑压力位）</span></div>
       <div class="grid g-idx">${idxHtml}</div>
