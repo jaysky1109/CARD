@@ -821,8 +821,10 @@
   <div class="top-right">
     <span id="healthPill" class="pill" style="cursor:pointer" title="点击查看全信源主备校准总表" onclick="openSourceCalibModal()">检测中…</span>
     <span id="aiPill" class="pill">AI --/--</span>
-    <select id="intervalSel" class="input" style="padding:3px 7px;font-size:12px" title="自动刷新间隔">
+    <select id="intervalSel" class="input" style="padding:3px 7px;font-size:12px" title="看板自动刷新间隔（本地0消耗）">
       <option value="0">自动刷:关</option>
+      <option value="5">5秒(高频)</option>
+      <option value="15">15秒(推荐)</option>
       <option value="30">30秒刷</option>
       <option value="60">60秒刷</option>
     </select>
@@ -861,11 +863,15 @@
     </div>
 
     <div class="side-group" style="padding-top:10px;border-top:1px dashed var(--border)">
-      <div class="side-group-lbl">独立新窗口（外链页面）</div>
+      <div class="side-group-lbl">独立新窗口 &amp; 系统说明</div>
       <a href="/dingpan" target="_blank" class="side-btn side-ext" title="在新标签页打开 2×2 实时盯盘页（5 秒刷新）">
         <span class="sb-title"><span>🎯 独立实时盯盘</span><span>↗</span></span>
         <span class="sb-sub">新开窗口 · 2×2 四屏秒级盯盘</span>
       </a>
+      <button class="side-btn" onclick="openFreqModal()" title="查看各模块数据采集与刷新频率">
+        <span class="sb-title"><span>⏱️ 数据更新频率</span></span>
+        <span class="sb-sub">高频实时 · 定时采集周期表</span>
+      </button>
     </div>
   </aside>
 
@@ -982,7 +988,7 @@
 <button id="backTopBtn" class="btn sm" onclick="window.scrollTo({top:0,behavior:'smooth'})" title="回到顶部">↑ 顶部</button>
 
 <script>
-const savedIv = Number(localStorage.getItem('dash_interval') ?? '30');
+const savedIv = Number(localStorage.getItem('dash_interval') ?? '15');
 const savedPage = localStorage.getItem('dash_active_page') || 'macroZone';
 const state = {
   ov: null,
@@ -1002,8 +1008,8 @@ const state = {
   drawer: null,            // { market, symbol, name }
   drawerTab: 'overview',   // 'overview' | 'kaixin' | 'finance' | 'news'
   posModal: null,          // { market, symbol, name, close, currency, mode, directCost, directShares, lots, hasExisting }
-  interval: [0,30,60].includes(savedIv) ? savedIv : 30,
-  countdown: [0,30,60].includes(savedIv) ? savedIv : 30,
+  interval: [0,5,15,30,60].includes(savedIv) ? savedIv : 15,
+  countdown: [0,5,15,30,60].includes(savedIv) ? savedIv : 15,
   pausedAll: false,
 };
 
@@ -3542,7 +3548,7 @@ function renderSinglePage(ov) {
     <!-- ===== ③ 自选股与持仓（独立维护页：增删改查 + 持仓汇总 + 选股雷达 + 盯盘作战） ===== -->
     <section id="watchlistZone" class="tier">
       <div class="tier-head t-wl">
-        <div class="tier-title"><span class="tier-tag t-wl">③ 自选股 · 持仓</span>独立股票池维护（支持增/删/改持仓/查筛选） · 点击个股看清爽分析报告 ${wvBadge}</div>
+        <div class="tier-title"><span class="tier-tag t-wl">③ 自选股 · 持仓</span>独立股票池维护 ${wvBadge}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;position:relative;align-items:center">
           <div style="position:relative">
             <input id="wlSym" class="input" placeholder="新增自选：输入股票代码或中文名（如 600519 / 00700 / AAPL）" style="width:270px" oninput="searchWlSuggest()" autocomplete="off"/>
@@ -4814,6 +4820,40 @@ function _calibBadge(st) {
   };
   const cfg = map[st] || ['#f1f5f9', '#475569', st || '--'];
   return `<span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;background:${cfg[0]};color:${cfg[1]}">${cfg[2]}</span>`;
+}
+
+function openFreqModal() {
+  let mask = document.getElementById('freqModalMask');
+  if (!mask) {
+    mask = document.createElement('div');
+    mask.id = 'freqModalMask';
+    mask.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1200;display:flex;align-items:center;justify-content:center;padding:16px';
+    mask.onclick = e => { if (e.target === mask) mask.style.display = 'none'; };
+    mask.innerHTML = `<div class="card" style="max-width:760px;width:100%;max-height:85vh;overflow-y:auto;padding:16px 18px">
+      <div class="concl-head" style="margin-bottom:10px">
+        <strong class="concl-title" style="font-size:15px">⏱️ CARD 全模块数据更新频率说明（高频推荐配置）</strong>
+        <button class="btn sm" onclick="document.getElementById('freqModalMask').style.display='none'">× 关闭</button>
+      </div>
+      <div class="muted" style="font-size:12px;margin-bottom:10px">看板网页端默认每 <b>15 秒</b> 自动从本地库直读刷新（可在右上角切 <b>5 秒高频</b>，全程 0 Token 消耗）；后台各采集脚本按以下周期增量更新：</div>
+      <table>
+        <thead><tr><th>数据模块</th><th>建议更新频率</th><th>说明与来源</th></tr></thead>
+        <tbody>
+          <tr><td><b>网页端实时看板 / 独立盯盘</b></td><td class="up"><b>15秒（可调5秒）/ 5秒</b></td><td>本地直读，0费用，支持盘中无感自动刷新</td></tr>
+          <tr><td><b>全球期货与先行锚（26个）</b></td><td class="up"><b>每 5 分钟（交易日）</b></td><td>黄金、原油、A50、纳指/标普期指、铜铝等高频捕捉</td></tr>
+          <tr><td><b>财经快讯、外媒与持续热点</b></td><td class="up"><b>盘中每 5 分钟 / 夜间 15 分钟</b></td><td>财联社、官媒头版、外媒 RSS、热榜跨端聚合</td></tr>
+          <tr><td><b>宽基 ETF 资金与板块轮动</b></td><td><b>盘中每 5 分钟 + 收盘校准</b></td><td>25只宽基动向雷达 + 16大板块实时强弱</td></tr>
+          <tr><td><b>AI 热点 5 维推演（单模型）</b></td><td><b>盘中每 15 分钟 + 08:30 / 20:30</b></td><td>突发飙升自动插队，支持每日配额限流保护</td></tr>
+          <tr><td><b>尾盘双引擎选股雷达</b></td><td><b>08:45 预热 · 14:30 选股 · 14:45 复核</b></td><td>全市场 5,228 只股票 5 道交叉校验</td></tr>
+          <tr><td><b>公司公告（巨潮）与财报排雷</b></td><td><b>每 30 分钟扫描公告 / 财报季自动更新</b></td><td>盯防减持、立案、业绩变脸与三张表含金量</td></tr>
+          <tr><td><b>A 股日线与外盘历史 K 线</b></td><td><b>每日 15:15 / 16:30 增量 + 周末全量</b></td><td>多源交叉校验，自动修复除权缺口</td></tr>
+          <tr><td><b>国内宏观（PPI/CPI/PMI/利差/ERP）</b></td><td><b>每日 08:35 / 18:10 巡检</b></td><td>随官方日度/月度数据发布自动入库</td></tr>
+          <tr><td><b>看门狗与多源健康检查</b></td><td><b>每 10 分钟</b></td><td>超时强杀防锁死，支持右上角一键暂停全部任务</td></tr>
+        </tbody>
+      </table>
+    </div>`;
+    document.body.appendChild(mask);
+  }
+  mask.style.display = 'flex';
 }
 
 async function openSourceCalibModal() {

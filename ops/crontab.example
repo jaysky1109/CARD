@@ -1,0 +1,44 @@
+# =====================================================================
+# CARD (China Asset Research Dashboard) 高频推荐定时调度模板 (crontab -e)
+# 请将 /path/to/CARD 替换为你的实际部署目录
+# =====================================================================
+STOCK_ROOT=/path/to/CARD
+PYTHON=/usr/bin/python3
+
+# 1. 看板保活 & 看门狗防死锁（每 5~10 分钟）
+*/5  * * * *   bash $STOCK_ROOT/dashboard/ensure_dashboard.sh >> $STOCK_ROOT/logs/cron.log 2>&1
+*/10 * * * *   $PYTHON $STOCK_ROOT/ops/watchdog.py >> $STOCK_ROOT/logs/watchdog.log 2>&1
+
+# 2. 全球期货与先行锚（黄金/原油/A50/纳指等 26 个 · 交易日每 5 分钟高频更新）
+*/5  * * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_futures_global.py >> $STOCK_ROOT/logs/futures.log 2>&1
+
+# 3. 财经快讯、外媒与持续热点追踪（盘中每 5 分钟，夜间每 15 分钟）
+*/5  9-15 * * 1-5 $PYTHON $STOCK_ROOT/scripts/news_ingest_extra.py >> $STOCK_ROOT/logs/news.log 2>&1
+*/15 0-8,16-23 * * * $PYTHON $STOCK_ROOT/scripts/news_ingest_extra.py >> $STOCK_ROOT/logs/news.log 2>&1
+*/15 * * * *   $PYTHON $STOCK_ROOT/scripts/ingest_hot_media.py >> $STOCK_ROOT/logs/hot_media.log 2>&1
+
+# 4. 宽基 ETF 资金与板块轮动（盘中每 5 分钟）
+*/5  9-15 * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_nt_etf_matrix.py >> $STOCK_ROOT/logs/etf.log 2>&1
+*/5  9-15 * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_sectors_and_fut_hist.py >> $STOCK_ROOT/logs/sectors.log 2>&1
+
+# 5. 单模型 AI 热点 5 维推演（盘中每 15 分钟突发插队 + 08:30 盘前 / 20:30 盘后）
+*/15 9-15 * * 1-5 $PYTHON $STOCK_ROOT/scripts/hot_topics_gemini_5d.py >> $STOCK_ROOT/logs/hot_ai.log 2>&1
+30   8,20 * * *   $PYTHON $STOCK_ROOT/scripts/hot_topics_gemini_5d.py --force >> $STOCK_ROOT/logs/hot_ai.log 2>&1
+
+# 6. 尾盘双引擎自适应选股雷达（08:45 预热 · 14:30 选股 · 14:45 复核）
+45   8  * * 1-5 $PYTHON $STOCK_ROOT/scripts/tail_radar_premarket.py >> $STOCK_ROOT/logs/tail_radar.log 2>&1
+30,45 14 * * 1-5 $PYTHON $STOCK_ROOT/scripts/tail_radar_scan.py >> $STOCK_ROOT/logs/tail_radar.log 2>&1
+
+# 7. 巨潮公司公告扫描（工作日每 30 分钟）
+*/30 8-22 * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_cninfo_announcements.py >> $STOCK_ROOT/logs/cninfo.log 2>&1
+
+# 8. A 股日线、三层体检与多源交叉校验（收盘后增量 + 周末全量）
+15   15 * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_ashare_daily.py --days 10 >> $STOCK_ROOT/logs/ashare.log 2>&1
+30   15 * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_three_layer.py >> $STOCK_ROOT/logs/three_layer.log 2>&1
+45   15 * * 1-5 $PYTHON $STOCK_ROOT/ops/dual_check.py >> $STOCK_ROOT/logs/dual_check.log 2>&1
+0    2  * * 6   $PYTHON $STOCK_ROOT/scripts/ingest_ashare_daily.py --days 60 >> $STOCK_ROOT/logs/ashare_weekend.log 2>&1
+
+# 9. 国内宏观（PPI/CPI/PMI/M1-M2）、中美利差、ERP 与外盘（每日早晚）
+35   8  * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_macro_cn_us.py >> $STOCK_ROOT/logs/macro.log 2>&1
+40   8  * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_erp_and_repo.py >> $STOCK_ROOT/logs/erp.log 2>&1
+10   18 * * 1-5 $PYTHON $STOCK_ROOT/scripts/ingest_long_cycle.py >> $STOCK_ROOT/logs/long_cycle.log 2>&1
