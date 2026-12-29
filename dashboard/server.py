@@ -2095,14 +2095,43 @@ def _build_dingpan_board(
 
         # Real-time 5s anomaly alert fusing diagnosis stratum + price/volume traps
         live_alert = None
+        is_early_session = is_weekday and (9 * 60 + 30) <= hm < (10 * 60 + 30)
+        macro_regime = str(diag.get("macro_regime") or "")
+        ma5_p = lv.get("short_warn_ma5")
+        ma10_p = lv.get("mid_warn_ma10")
+        prev_close_p = lv.get("last_close")
+        hi_ret_pct = (
+            round((float(live_hi) / float(prev_close_p) - 1.0) * 100.0, 2)
+            if (live_hi is not None and prev_close_p and float(prev_close_p) > 0)
+            else None
+        )
+        pullback_from_hi = (
+            round((float(close) / float(live_hi) - 1.0) * 100.0, 2)
+            if (close is not None and live_hi and float(live_hi) > 0)
+            else None
+        )
+        touched_ma_cap = bool(
+            live_hi is not None and close is not None and (
+                (ma5_p and float(live_hi) >= float(ma5_p) and float(close) < float(ma5_p) * 0.992)
+                or (ma10_p and float(live_hi) >= float(ma10_p) and float(close) < float(ma10_p) * 0.992)
+                or (ma20 and float(live_hi) >= float(ma20) and float(close) < float(ma20) * 0.992)
+            )
+        )
         if sc_code in ("S0", "S1") and live_pct is not None and float(live_pct) >= 0.5:
             live_alert = {"level": "danger", "text": "红雷禁追·反抽减仓窗"}
         elif crash_hits and mk_s == "CN":
             live_alert = {"level": "danger", "text": "大盘急跌避险·停低吸"}
+        elif is_early_session and live_pct is not None and float(live_pct) >= 2.5:
+            txt = "弱市早盘急拉禁追·防试盘诱多" if macro_regime == "弱市" else "早盘急拉慎追(防钓鱼·等10:30)"
+            live_alert = {"level": "warn", "text": txt}
+        elif macro_regime == "弱市" and sc_code in ("S5", "S6", "S8", "S9") and live_pct is not None and float(live_pct) >= 2.5:
+            live_alert = {"level": "warn", "text": "弱市冲高禁追·等尾盘确认"}
         elif close is not None and res is not None and float(close) >= float(res) and est_vr is not None and est_vr >= 1.8:
             live_alert = {"level": "warn", "text": f"天量破高禁追({est_vr}x)"}
         elif live_hi is not None and res is not None and float(live_hi) >= float(res) and close is not None and float(close) < float(res) * 0.992:
             live_alert = {"level": "warn", "text": "疑似诱多假突破回落"}
+        elif pullback_from_hi is not None and pullback_from_hi <= -1.8 and ((hi_ret_pct is not None and hi_ret_pct >= 2.2) or touched_ma_cap):
+            live_alert = {"level": "warn", "text": f"冲高回落({pullback_from_hi:.1f}%)·疑似试盘诱多"}
         elif live_lo is not None and ma20 is not None and float(live_lo) < float(ma20) and close is not None and float(close) >= float(ma20) and not crash_hits:
             live_alert = {"level": "buy", "text": "疑似诱空砸破已拉回"}
         elif close is not None and ma20 is not None and float(close) < float(ma20):
@@ -2150,6 +2179,256 @@ def _build_dingpan_board(
         "all_playbooks": all_playbooks,
         "dingpan_count": dp_cnt,
     }
+
+
+def _tx_symbol_prefix(market: str, symbol: str) -> str:
+    mkt = str(market or "CN").upper()
+    sym = str(symbol or "").strip()
+    if mkt == "CN":
+        if sym.startswith(("6", "900")):
+            return f"sh{sym}"
+        if sym.startswith(("8", "4", "92")):
+            return f"bj{sym}"
+        return f"sz{sym}"
+    if mkt == "HK":
+        return f"hk{sym.zfill(5)}"
+    if mkt == "US":
+        return f"us{sym.upper()}"
+    return sym
+
+
+_DINGPAN_INTRADAY_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _load_dingpan_intraday(market: str, symbol: str, force: bool = False) -> dict:
+    """拉取盯盘股盘中逐分钟分时、内外盘五档、同行实时对照及近60日K线/均线/筹码均价。"""
+    market, symbol = _normalize_symbol(symbol, market)
+    ck = f"{market}:{symbol}"
+    now_ts = time.time()
+    cached = _DINGPAN_INTRADAY_CACHE.get(ck)
+    if (not force) and cached and (now_ts - cached[0]) < 5.0:
+        return {**cached[1], "from_cache": True}
+
+    res: dict = {
+        "ok": True,
+        "market": market,
+        "symbol": symbol,
+        "updated_at": _now_iso(),
+        "minutes": [],
+        "minute_date": "",
+        "quote": {},
+        "peers": [],
+        "peer_note": "",
+        "bars": [],
+        "est_avg_cost": None,
+        "early12_vol_pct": None,
+        "intraday_summary": [],
+        "from_cache": False,
+    }
+
+    tx_code = _tx_symbol_prefix(market, symbol)
+    # 1. 拉取近 90 日 K 线计算 60 日展示 + MA5/10/20/60 + 成交额加权均价
+    if DB.exists():
+        con = _ro_con()
+        try:
+            rows = con.execute(
+                "SELECT date, open, high, low, close, volume, amount "
+                "FROM bars_daily WHERE market=? AND symbol=? ORDER BY date DESC LIMIT 120",
+                (market, symbol),
+            ).fetchall()
+            raw_bars = [
+                {
+                    "date": r[0],
+                    "open": float(r[1]) if r[1] is not None else None,
+                    "high": float(r[2]) if r[2] is not None else None,
+                    "low": float(r[3]) if r[3] is not None else None,
+                    "close": float(r[4]) if r[4] is not None else None,
+                    "volume": float(r[5]) if r[5] is not None else 0.0,
+                    "amount": float(r[6]) if r[6] is not None else 0.0,
+                }
+                for r in reversed(rows)
+                if r[4] is not None
+            ]
+            closes = [b["close"] for b in raw_bars]
+            def _ma(idx: int, win: int):
+                if idx + 1 < win:
+                    return None
+                return round(sum(closes[idx - win + 1 : idx + 1]) / win, 3)
+
+            enriched = []
+            for idx, b in enumerate(raw_bars):
+                enriched.append({
+                    **b,
+                    "ma5": _ma(idx, 5),
+                    "ma10": _ma(idx, 10),
+                    "ma20": _ma(idx, 20),
+                    "ma60": _ma(idx, 60),
+                })
+            res["bars"] = enriched[-60:]
+            # 简单近120日成交量加权平均成本（筹码参考线）
+            v_sum = 0.0
+            vp_sum = 0.0
+            for b in raw_bars:
+                vol = max(0.0, float(b["volume"] or 0.0))
+                if vol > 0 and b["close"]:
+                    avg_p = (b["open"] + b["high"] + b["low"] + b["close"]) / 4.0 if (b["open"] and b["high"] and b["low"]) else b["close"]
+                    v_sum += vol
+                    vp_sum += vol * avg_p
+            if v_sum > 0:
+                res["est_avg_cost"] = round(vp_sum / v_sum, 2)
+        except Exception:
+            pass
+        finally:
+            con.close()
+
+    # 2. A股拉取腾讯逐分钟分时数据
+    if market == "CN":
+        try:
+            m_url = f"https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={tx_code}"
+            req = urllib.request.Request(m_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=3.5) as resp:
+                mj = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            dnode = ((mj.get("data") or {}).get(tx_code) or {}).get("data") or {}
+            mlist = dnode.get("data") or []
+            res["minute_date"] = str(dnode.get("date") or "")
+            mins = []
+            prev_cum = 0
+            cum_val = 0.0
+            early12_v = 0
+            for idx, item in enumerate(mlist):
+                ps = str(item).split()
+                if len(ps) < 3:
+                    continue
+                t_str = ps[0]
+                px = float(ps[1])
+                cum_v = int(float(ps[2]))
+                dv = max(0, cum_v - prev_cum)
+                prev_cum = cum_v
+                cum_val += dv * px
+                avg_px = round(cum_val / cum_v, 3) if cum_v > 0 else px
+                if idx < 12:
+                    early12_v += dv
+                mins.append({"t": t_str, "p": px, "v": dv, "cv": cum_v, "avg": avg_px})
+            res["minutes"] = mins
+            if prev_cum > 0 and len(mins) >= 25:
+                res["early12_vol_pct"] = round(early12_v / prev_cum * 100.0, 1)
+        except Exception:
+            pass
+
+    # 3. 批量拉取本股 + 同行龙头实时快照（内外盘、五档、分时均价、股息率）
+    peer_defs = []
+    try:
+        ov_graph = _read_json(META / "watchlist_graph.json", {})
+        g_item = ov_graph.get(ck) or {}
+        comp = ((g_item.get("dims") or {}).get("competition") or {})
+        for p in (comp.get("peer_list") or [])[:4]:
+            psym = str(p.get("symbol") or "").strip()
+            pname = str(p.get("name") or psym)
+            if psym and psym != symbol and psym.isdigit() and len(psym) == 6:
+                peer_defs.append({"symbol": psym, "name": pname, "tx": _tx_symbol_prefix("CN", psym)})
+    except Exception:
+        pass
+
+    q_codes = [tx_code] + [p["tx"] for p in peer_defs]
+    try:
+        q_url = "https://qt.gtimg.cn/q=" + ",".join(q_codes)
+        req = urllib.request.Request(q_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            raw_txt = resp.read().decode("gbk", errors="ignore")
+        parsed_q = {}
+        for ln in raw_txt.splitlines():
+            if '="' not in ln:
+                continue
+            kpart, vpart = ln.split('="', 1)
+            code_k = kpart.replace("v_", "").strip()
+            fs = vpart.rstrip('";').split("~")
+            if len(fs) > 45:
+                parsed_q[code_k] = fs
+
+        self_fs = parsed_q.get(tx_code)
+        if self_fs:
+            def _flt(idx: int):
+                try:
+                    return float(self_fs[idx]) if idx < len(self_fs) and self_fs[idx] != "" else None
+                except Exception:
+                    return None
+            out_v = int(_flt(7) or 0)
+            in_v = int(_flt(8) or 0)
+            tot_oi = out_v + in_v
+            res["quote"] = {
+                "price": _flt(3),
+                "prev_close": _flt(4),
+                "open": _flt(5),
+                "high": _flt(33),
+                "low": _flt(34),
+                "pct_chg": _flt(32),
+                "amount_wan": _flt(37),
+                "turnover_pct": _flt(38),
+                "vol_ratio": _flt(49),
+                "avg_price": _flt(51),
+                "div_yield": _flt(64),
+                "out_vol": out_v,
+                "in_vol": in_v,
+                "out_pct": round(out_v / tot_oi * 100.0, 1) if tot_oi > 0 else None,
+                "bids": [
+                    {"p": _flt(9), "v": int(_flt(10) or 0)},
+                    {"p": _flt(11), "v": int(_flt(12) or 0)},
+                    {"p": _flt(13), "v": int(_flt(14) or 0)},
+                ],
+                "asks": [
+                    {"p": _flt(19), "v": int(_flt(20) or 0)},
+                    {"p": _flt(21), "v": int(_flt(22) or 0)},
+                    {"p": _flt(23), "v": int(_flt(24) or 0)},
+                ],
+            }
+
+        peers_out = []
+        for p in peer_defs:
+            pfs = parsed_q.get(p["tx"])
+            if pfs:
+                try:
+                    peers_out.append({
+                        "symbol": p["symbol"],
+                        "name": p["name"],
+                        "price": float(pfs[3]) if pfs[3] else None,
+                        "pct_chg": float(pfs[32]) if pfs[32] else None,
+                    })
+                except Exception:
+                    pass
+        res["peers"] = peers_out
+    except Exception:
+        pass
+
+    # 4. 生成简洁盘中量价自动解读短句
+    notes = []
+    q = res["quote"]
+    if q.get("price") and q.get("avg_price") and q["avg_price"] > 0:
+        diff_avg = (q["price"] / q["avg_price"] - 1.0) * 100.0
+        if diff_avg >= 0.3:
+            notes.append(f"稳在分时均价({q['avg_price']:.2f})上方 +{diff_avg:.2f}%")
+        elif diff_avg <= -0.3:
+            notes.append(f"压在分时均价({q['avg_price']:.2f})下方 {diff_avg:.2f}%")
+        else:
+            notes.append(f"贴近分时均价({q['avg_price']:.2f})拉锯")
+    if res["early12_vol_pct"] is not None and res["early12_vol_pct"] >= 48.0:
+        notes.append(f"开盘前12分钟占全天量 {res['early12_vol_pct']}%（前高后缩水）")
+    if q.get("out_pct") is not None:
+        if q["out_pct"] >= 56:
+            notes.append(f"主动买盘占优(外盘{q['out_pct']}%)")
+        elif q["out_pct"] <= 44:
+            notes.append(f"主动卖盘偏重(内盘{100 - q['out_pct']:.1f}%)")
+    if res["peers"] and q.get("pct_chg") is not None:
+        p_pcts = [x["pct_chg"] for x in res["peers"] if x.get("pct_chg") is not None]
+        if p_pcts:
+            p_avg = sum(p_pcts) / len(p_pcts)
+            if q["pct_chg"] >= 2.0 and p_avg <= -0.3:
+                res["peer_note"] = "⚠️ 同行普遍走弱·孤立拉升防诱多"
+            elif q["pct_chg"] <= -0.8 and p_avg >= 1.0:
+                res["peer_note"] = "同行走强·本股缩量掉队"
+    res["intraday_summary"] = notes
+
+    _DINGPAN_INTRADAY_CACHE[ck] = (now_ts, res)
+    return res
 
 
 def _is_cn_trading_time() -> bool:
@@ -3185,6 +3464,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/dingpan/live":
                 force_live = (qs.get("force", ["0"])[0] == "1")
                 self._send_json(_load_dingpan_live(force=force_live))
+                return
+            if path == "/api/dingpan/intraday":
+                sym = (qs.get("symbol") or [""])[0]
+                mkt = (qs.get("market") or ["CN"])[0]
+                force_q = (qs.get("force", ["0"])[0] == "1")
+                if not sym:
+                    self._send_json({"error": "symbol required"}, 400)
+                    return
+                self._send_json(_load_dingpan_intraday(mkt, sym, force=force_q))
                 return
             if path == "/api/dingpan/playbook":
                 self._send_json({
