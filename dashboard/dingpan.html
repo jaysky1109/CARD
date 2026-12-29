@@ -105,6 +105,20 @@
   .c-actions{display:flex;gap:6px;align-items:center}
   .ai-box{background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;padding:5px 8px;font-size:11.5px;color:#1e3a8a}
 
+  /* Inline Intraday + K-Line Panel */
+  .chart-panel{border:1px solid var(--border);border-radius:10px;background:#fafcff;padding:9px 10px;display:flex;flex-direction:column;gap:7px}
+  .chart-top{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--text-2)}
+  .chart-summary{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+  .chart-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  @media(max-width:780px){.chart-grid{grid-template-columns:1fr}}
+  .chart-box{background:#fff;border:1px solid var(--border);border-radius:8px;padding:6px 8px}
+  .chart-box-hd{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:var(--text-2);margin-bottom:4px;gap:6px;flex-wrap:wrap}
+  .chart-legend{font-weight:500;font-size:10px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap}
+  .chart-canvas{width:100%;height:178px;display:block}
+  .oi-bar{display:flex;height:6px;border-radius:999px;overflow:hidden;background:#e2e8f0;width:90px;vertical-align:middle}
+  .oi-buy{background:#dc2626} .oi-sell{background:#16a34a}
+  .ob-strip{display:flex;flex-wrap:wrap;gap:8px;font-size:11px;color:var(--text-2);background:#fff;border:1px dashed var(--border);border-radius:7px;padding:4px 8px;font-variant-numeric:tabular-nums}
+
   /* Slide-over 30s Quick Check Drawer */
   .mask{display:none;position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:80}
   .mask.open{display:block}
@@ -159,6 +173,8 @@ const state = {
   lastPrices: {},
   board: null,
   meta: null,
+  openCharts: {},
+  chartData: {},
 };
 
 function esc(v){ return String(v??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -201,6 +217,7 @@ async function pollLive(force){
       document.getElementById('liveClock').textContent =
         `${d.server_time || '--'}${d.is_trading_time ? ' · 交易中' : ' · 休市'}${d.from_cache ? ' (缓存)' : ''}`;
       renderAll();
+      refreshOpenCharts(force);
     }
   } catch(e){
     document.getElementById('liveClock').textContent = '重试中…';
@@ -246,6 +263,276 @@ async function rebuildPlaybook(withAi){
     btn.disabled = false;
     btn.textContent = old;
   }
+}
+
+function toggleChart(market, symbol){
+  const key = `${market}:${symbol}`;
+  state.openCharts[key] = !state.openCharts[key];
+  renderAll();
+  if(state.openCharts[key]){
+    loadChartData(market, symbol, true);
+  }
+}
+
+async function loadChartData(market, symbol, force){
+  const key = `${market}:${symbol}`;
+  try{
+    const r = await fetch(`/api/dingpan/intraday?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}${force?'&force=1':''}`);
+    if(!r.ok) return;
+    const d = await r.json();
+    if(d && d.ok){
+      state.chartData[key] = d;
+      renderChartPanel(market, symbol);
+    }
+  } catch(e){}
+}
+
+function refreshOpenCharts(force){
+  Object.keys(state.openCharts).forEach(k => {
+    if(state.openCharts[k]){
+      const [m, sym] = k.split(':');
+      loadChartData(m, sym, !!force);
+    }
+  });
+}
+
+function drawMinuteCanvas(canvas, data, levels){
+  if(!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth || 320, H = canvas.clientHeight || 178;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+
+  const mins = (data && data.minutes) || [];
+  const q = (data && data.quote) || {};
+  if(!mins.length){
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('暂无盘中分时数据（非A股或休市无分时）', W/2, H/2);
+    return;
+  }
+  const padL = 42, padR = 8, padT = 10, padB = 18;
+  const chartW = W - padL - padR;
+  const priceH = Math.round((H - padT - padB) * 0.72);
+  const volTop = padT + priceH + 6;
+  const volH = H - padB - volTop;
+
+  const prevC = Number(q.prev_close || mins[0].p);
+  const ma20 = levels && levels.core_defense_ma20 ? Number(levels.core_defense_ma20) : null;
+  const resP = levels && levels.resistance ? Number(levels.resistance) : null;
+  const ps = mins.map(m => m.p).concat(mins.map(m => m.avg)).concat([prevC]);
+  if(ma20 && Math.abs(ma20 - prevC)/prevC < 0.08) ps.push(ma20);
+  if(resP && Math.abs(resP - prevC)/prevC < 0.08) ps.push(resP);
+  let lo = Math.min(...ps), hi = Math.max(...ps);
+  const pad = Math.max((hi - lo) * 0.12, prevC * 0.005);
+  lo -= pad; hi += pad;
+  const yOf = p => padT + (hi - p) / (hi - lo) * priceH;
+  const totalSlots = Math.max(240, mins.length);
+  const xOf = i => padL + (i / (totalSlots - 1)) * chartW;
+
+  // Grid & Y labels
+  ctx.strokeStyle = '#f1f5f9'; ctx.lineWidth = 1;
+  for(let g=0; g<=3; g++){
+    const gy = padT + (priceH * g / 3);
+    ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W-padR, gy); ctx.stroke();
+    const gp = hi - (hi - lo) * g / 3;
+    ctx.fillStyle = '#64748b'; ctx.font = '10px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(gp.toFixed(2), padL - 4, gy + 3);
+  }
+  // Prev close dashed
+  const yPrev = yOf(prevC);
+  ctx.save(); ctx.setLineDash([3,3]); ctx.strokeStyle = '#94a3b8';
+  ctx.beginPath(); ctx.moveTo(padL, yPrev); ctx.lineTo(W-padR, yPrev); ctx.stroke();
+  if(ma20 && ma20 >= lo && ma20 <= hi){
+    const ym = yOf(ma20); ctx.strokeStyle = '#dc2626';
+    ctx.beginPath(); ctx.moveTo(padL, ym); ctx.lineTo(W-padR, ym); ctx.stroke();
+  }
+  if(resP && resP >= lo && resP <= hi){
+    const yr = yOf(resP); ctx.strokeStyle = '#ea580c';
+    ctx.beginPath(); ctx.moveTo(padL, yr); ctx.lineTo(W-padR, yr); ctx.stroke();
+  }
+  ctx.restore();
+
+  // Price area & line
+  ctx.beginPath();
+  mins.forEach((m, i) => { const x = xOf(i), y = yOf(m.p); if(i===0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+  ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.lineTo(xOf(mins.length-1), padT + priceH); ctx.lineTo(xOf(0), padT + priceH); ctx.closePath();
+  ctx.fillStyle = 'rgba(37,99,235,0.08)'; ctx.fill();
+
+  // Avg price line
+  ctx.beginPath();
+  mins.forEach((m, i) => { const x = xOf(i), y = yOf(m.avg); if(i===0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+  ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.2; ctx.stroke();
+
+  // Volume bars
+  const maxV = Math.max(1, ...mins.map(m => m.v || 0));
+  const bw = Math.max(1, chartW / totalSlots * 0.8);
+  mins.forEach((m, i) => {
+    const vh = (m.v / maxV) * volH;
+    const prevP = i > 0 ? mins[i-1].p : prevC;
+    ctx.fillStyle = m.p >= prevP ? 'rgba(220,38,38,0.65)' : 'rgba(22,163,74,0.65)';
+    ctx.fillRect(xOf(i) - bw/2, volTop + volH - vh, bw, Math.max(1, vh));
+  });
+
+  // Time axis
+  ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif'; ctx.textAlign = 'center';
+  [['09:30',0],['10:30',60],['11:30',120],['14:00',180],['15:00',239]].forEach(([lbl, idx]) => {
+    ctx.fillText(lbl, xOf(Math.min(totalSlots-1, idx)), H - 4);
+  });
+}
+
+function drawKlineCanvas(canvas, data, levels){
+  if(!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth || 320, H = canvas.clientHeight || 178;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+
+  const bars = (data && data.bars) || [];
+  if(!bars.length){
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('暂无本地日K线数据', W/2, H/2);
+    return;
+  }
+  const padL = 42, padR = 8, padT = 10, padB = 18;
+  const chartW = W - padL - padR;
+  const priceH = Math.round((H - padT - padB) * 0.72);
+  const volTop = padT + priceH + 6;
+  const volH = H - padB - volTop;
+
+  const estCost = data.est_avg_cost ? Number(data.est_avg_cost) : null;
+  const stLine = levels && levels.supertrend_line ? Number(levels.supertrend_line) : null;
+  const ps = [];
+  bars.forEach(b => {
+    if(b.high) ps.push(b.high);
+    if(b.low) ps.push(b.low);
+    [b.ma5, b.ma10, b.ma20, b.ma60].forEach(v => { if(v) ps.push(v); });
+  });
+  let lo = Math.min(...ps), hi = Math.max(...ps);
+  const pad = Math.max((hi - lo) * 0.08, 0.05);
+  lo -= pad; hi += pad;
+  const yOf = p => padT + (hi - p) / (hi - lo) * priceH;
+  const step = chartW / bars.length;
+  const xOf = i => padL + step * (i + 0.5);
+
+  // Grid & Y labels
+  ctx.strokeStyle = '#f1f5f9'; ctx.lineWidth = 1;
+  for(let g=0; g<=3; g++){
+    const gy = padT + (priceH * g / 3);
+    ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W-padR, gy); ctx.stroke();
+    const gp = hi - (hi - lo) * g / 3;
+    ctx.fillStyle = '#64748b'; ctx.font = '10px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(gp.toFixed(2), padL - 4, gy + 3);
+  }
+
+  // Cost & ST reference lines
+  ctx.save(); ctx.setLineDash([4,3]);
+  if(estCost && estCost >= lo && estCost <= hi){
+    ctx.strokeStyle = '#0891b2';
+    ctx.beginPath(); ctx.moveTo(padL, yOf(estCost)); ctx.lineTo(W-padR, yOf(estCost)); ctx.stroke();
+  }
+  if(stLine && stLine >= lo && stLine <= hi){
+    ctx.strokeStyle = '#7c3aed';
+    ctx.beginPath(); ctx.moveTo(padL, yOf(stLine)); ctx.lineTo(W-padR, yOf(stLine)); ctx.stroke();
+  }
+  ctx.restore();
+
+  // Candles & Volume
+  const maxV = Math.max(1, ...bars.map(b => b.volume || 0));
+  const cw = Math.max(2, step * 0.64);
+  bars.forEach((b, i) => {
+    const x = xOf(i);
+    const isUp = (b.close >= b.open);
+    const col = isUp ? '#dc2626' : '#16a34a';
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, yOf(b.high)); ctx.lineTo(x, yOf(b.low)); ctx.stroke();
+    const yO = yOf(b.open), yC = yOf(b.close);
+    ctx.fillRect(x - cw/2, Math.min(yO, yC), cw, Math.max(1.2, Math.abs(yC - yO)));
+    const vh = ((b.volume || 0) / maxV) * volH;
+    ctx.fillStyle = isUp ? 'rgba(220,38,38,0.55)' : 'rgba(22,163,74,0.55)';
+    ctx.fillRect(x - cw/2, volTop + volH - vh, cw, Math.max(1, vh));
+  });
+
+  // MA lines
+  [['ma5','#f59e0b'],['ma10','#2563eb'],['ma20','#dc2626'],['ma60','#7c3aed']].forEach(([k, col]) => {
+    ctx.beginPath(); let started = false;
+    bars.forEach((b, i) => {
+      if(b[k] != null){
+        const x = xOf(i), y = yOf(b[k]);
+        if(!started){ ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      }
+    });
+    ctx.strokeStyle = col; ctx.lineWidth = 1.1; ctx.stroke();
+  });
+
+  // Date axis
+  ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif'; ctx.textAlign = 'center';
+  const idxs = [0, Math.floor(bars.length/2), bars.length - 1];
+  idxs.forEach(i => {
+    if(bars[i]) ctx.fillText(String(bars[i].date).slice(5), xOf(i), H - 4);
+  });
+}
+
+function renderChartPanel(market, symbol){
+  const key = `${market}:${symbol}`;
+  const host = document.getElementById(`chart_host_${key}`);
+  if(!host) return;
+  const d = state.chartData[key];
+  const s = ((state.board && state.board.all_playbooks) || []).find(x => x.market===market && x.symbol===symbol) || {};
+  const lv = s.levels || {};
+  if(!d){
+    host.innerHTML = `<div class="chart-panel" style="color:var(--muted);text-align:center;padding:16px">正在拉取盘中分时走势、内外盘与近60日K线…</div>`;
+    return;
+  }
+  const q = d.quote || {};
+  const outPct = q.out_pct != null ? q.out_pct : 50;
+  const peersHtml = (d.peers || []).map(p => {
+    const cls = (p.pct_chg != null && p.pct_chg >= 0) ? 'up' : 'dn';
+    return `<span>${esc(p.name)} <b class="${cls}">${fmtPct(p.pct_chg)}</b></span>`;
+  }).join(' · ');
+  const sumTags = (d.intraday_summary || []).map(t => `<span class="badge info">${esc(t)}</span>`).join('');
+  const bidsTxt = (q.bids || []).filter(x=>x.p).map((x,i)=>`买${i+1}:${x.p}(${x.v})`).join(' ');
+  const asksTxt = (q.asks || []).filter(x=>x.p).map((x,i)=>`卖${i+1}:${x.p}(${x.v})`).join(' ');
+
+  host.innerHTML = `<div class="chart-panel">
+    <div class="chart-top">
+      <div class="chart-summary">
+        ${sumTags || '<span class="badge">盘中平稳运行</span>'}
+        ${d.peer_note ? `<span class="badge warn">${esc(d.peer_note)}</span>` : ''}
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        ${q.out_pct!=null ? `<span>外盘<b>${outPct}%</b></span><span class="oi-bar"><span class="oi-buy" style="width:${outPct}%"></span><span class="oi-sell" style="width:${(100-outPct).toFixed(1)}%"></span></span><span>内盘<b>${(100-outPct).toFixed(1)}%</b></span>` : ''}
+        ${q.div_yield!=null && q.div_yield>0 ? `<span class="badge ok">股息 ${q.div_yield}%</span>` : ''}
+      </div>
+    </div>
+    ${(bidsTxt || peersHtml) ? `<div class="ob-strip">
+      ${bidsTxt ? `<span><b>盘口</b> ${esc(bidsTxt)} ｜ ${esc(asksTxt)}</span>` : ''}
+      ${peersHtml ? `<span><b>同行对照：</b>${peersHtml}</span>` : ''}
+    </div>` : ''}
+    <div class="chart-grid">
+      <div class="chart-box">
+        <div class="chart-box-hd">
+          <span>📈 盘中实时分时走势 ${d.minute_date?`(${esc(d.minute_date)})`:''}</span>
+          <span class="chart-legend"><span style="color:#2563eb">—价格</span><span style="color:#f59e0b">—均价</span><span style="color:#dc2626">--MA20</span><span style="color:#ea580c">--压力</span></span>
+        </div>
+        <canvas class="chart-canvas" id="cv_min_${esc(key)}"></canvas>
+      </div>
+      <div class="chart-box">
+        <div class="chart-box-hd">
+          <span>🕯️ 近60日K线与均线 ${d.est_avg_cost?`(估算均价 ${d.est_avg_cost})`:''}</span>
+          <span class="chart-legend"><span style="color:#f59e0b">M5</span><span style="color:#2563eb">M10</span><span style="color:#dc2626">M20</span><span style="color:#7c3aed">M60</span><span style="color:#0891b2">--成本</span></span>
+        </div>
+        <canvas class="chart-canvas" id="cv_k_${esc(key)}"></canvas>
+      </div>
+    </div>
+  </div>`;
+
+  drawMinuteCanvas(document.getElementById(`cv_min_${key}`), d, lv);
+  drawKlineCanvas(document.getElementById(`cv_k_${key}`), d, lv);
 }
 
 function closeDrawer(){
@@ -433,6 +720,8 @@ function renderAll(){
 
       ${buildRuler(s)}
 
+      ${state.openCharts[key] ? `<div id="chart_host_${esc(key)}"></div>` : ''}
+
       <div class="diag-block">
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
           <span>评级：<b style="color:${dg.final_level==='danger'?'#b91c1c':(dg.final_level==='buy'?'#15803d':'#0f172a')}">${esc(dg.final_rating||s.qualification_label||'--')}</b></span>
@@ -454,6 +743,7 @@ function renderAll(){
       <div class="c-foot">
         <span>${kxTxt}${kx.recent_gaps&&kx.recent_gaps.length?` · 最近教训：${esc(kx.recent_gaps[0])}`:''}</span>
         <div class="c-actions">
+          <button class="btn sm ${state.openCharts[key]?'primary':''}" onclick="toggleChart('${s.market}','${s.symbol}')">${state.openCharts[key]?'收起走势 ▴':'📈 分时 / K线'}</button>
           <button class="btn sm" onclick="quickCheck('${s.market}','${s.symbol}','${esc(s.name)}')">⚡ 30秒快检</button>
           <a class="btn sm" style="text-decoration:none" href="/?stock=${encodeURIComponent(s.market+':'+s.symbol)}" target="_blank">详情档案 ↗</a>
         </div>
@@ -464,6 +754,12 @@ function renderAll(){
   setTimeout(() => {
     document.querySelectorAll('.flash-up,.flash-dn').forEach(el => el.classList.remove('flash-up','flash-dn'));
   }, 550);
+
+  // Redraw any already-open intraday/K-line panels immediately with cached data
+  shown.forEach(s => {
+    const k = `${s.market}:${s.symbol}`;
+    if(state.openCharts[k]) renderChartPanel(s.market, s.symbol);
+  });
 }
 
 updateLiveBtn();
